@@ -34,11 +34,11 @@ export function subscribeToNotes(uid, callback) {
 }
 
 export function addWord(uid, word) {
-  return setUserChild(uid, `words/${word.id}`, word);
+  return setUserChild(uid, `words/${word.id}`, { ...word, revealed: false });
 }
 
 export function updateWord(uid, wordId, changes) {
-  return updateUserChild(uid, `words/${wordId}`, changes);
+  return updateUserChild(uid, `words/${wordId}`, { ...changes, revealed: false });
 }
 
 export function reorderWords(uid, wordIds) {

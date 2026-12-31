@@ -30,24 +30,49 @@
   <div class="groups-row" id="groupsRow"></div>
 
   <div class="toolbar-row">
-    <input type="text" id="searchInput" class="search-input" placeholder="Search for work or meaning...">
+    <div class="search-control" id="searchControl">
+      <button class="search-toggle" id="searchToggleBtn" type="button" aria-label="Open search" title="Search" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.4"></circle><path d="m15.5 15.5 5 5"></path></svg>
+      </button>
+      <input type="text" id="searchInput" class="search-input" placeholder="Search words or meaning" aria-hidden="true" tabindex="-1">
+      <button class="search-close" id="searchCloseBtn" type="button" aria-label="Close search" title="Close search">&times;</button>
+    </div>
     <div class="io-buttons">
-      <button class="io-btn" id="rearrangeWordsBtn" type="button" aria-pressed="false">Rearrange: off</button>
+      <button class="io-btn rearrange-btn" id="rearrangeWordsBtn" type="button" aria-label="Rearrange words" title="Rearrange words" aria-pressed="false"><span class="rearrange-icon" aria-hidden="true">↕</span></button>
       <button class="io-btn" id="markAllBtn" title="Mark all read/unread"><span>mark all</span></button>
     </div>
   </div>
 
+<div class="modal-backdrop" id="addWordBackdrop" aria-hidden="true">
+  <div class="modal add-word-modal" role="dialog" aria-modal="true" aria-labelledby="addWordTitle">
+    <h3 id="addWordTitle">Add word</h3>
+    <button class="add-word-close" id="closeAddWordBtn" type="button" title="Close dialog" aria-label="Close add word dialog">&times;</button>
   <div class="add-bar">
+    <select id="languageInput" class="language-select" aria-label="Word language">
+      <option value="en">English</option>
+      <option value="ko">Korean</option>
+    </select>
     <input type="text" id="wordInput" class="word-input" placeholder="English word">
     <input type="text" id="meaningInput" class="bn-input" placeholder="Bangla meaning">
+    <input type="text" id="pronunciationInput" class="romanization-input" placeholder="Romanization (e.g. sarang)" hidden>
   </div>
   <div class="add-bar">
     <input type="text" id="exampleInput" class="example-input" placeholder="Example sentence — e.g. She gave a candid answer.">
-    <button class="add-btn" id="addWordBtn">Add word</button>
   </div>
-
-  <div class="word-grid" id="wordGrid"></div>
+  <div class="add-word-submit-row">
+    <button class="add-btn" id="addWordBtn" type="button">Add word</button>
+  </div>
+  </div>
 </div>
+
+  <div class="word-grid loading-grid" id="wordGrid" aria-busy="true">
+    <div class="word-loading-card" aria-hidden="true"><span class="word-loading-line title"></span><span class="word-loading-line"></span><span class="word-loading-line short"></span></div>
+    <div class="word-loading-card" aria-hidden="true"><span class="word-loading-line title"></span><span class="word-loading-line"></span><span class="word-loading-line short"></span></div>
+    <div class="word-loading-card" aria-hidden="true"><span class="word-loading-line title"></span><span class="word-loading-line"></span><span class="word-loading-line short"></span></div>
+  </div>
+</div>
+
+<button class="add-word-fab" id="openAddWordBtn" type="button" title="Add word" aria-label="Add word"><span aria-hidden="true">+</span></button>
 
 <div class="modal-backdrop" id="modalBackdrop">
   <div class="modal">
@@ -63,8 +88,13 @@
 <div class="modal-backdrop" id="editModalBackdrop">
   <div class="modal">
     <h3>edit word</h3>
+    <select id="editLanguageInput" class="language-select" aria-label="Word language">
+      <option value="en">English</option>
+      <option value="ko">Korean</option>
+    </select>
     <input type="text" id="editWordInput" class="word-serif" placeholder="English word">
     <input type="text" id="editMeaningInput" class="bn" placeholder="bangla meaning">
+    <input type="text" id="editPronunciationInput" placeholder="Romanization (e.g. sarang)" hidden>
     <input type="text" id="editExampleInput" placeholder="Example sentence">
     <div class="modal-actions">
       <button id="cancelEditBtn">cancel</button>

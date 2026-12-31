@@ -50,9 +50,9 @@ async function importData(file){
     toArray(imported.words).forEach(word => {
       const groupId = groupIdMap[word.groupId];
       if(!groupId) return;
-      const match = existingWords.find(item => item.groupId === groupId && (item.text || '').trim().toLowerCase() === (word.text || '').trim().toLowerCase());
+      const match = existingWords.find(item => item.groupId === groupId && (item.language || 'en') === (word.language || 'en') && (item.text || '').trim().toLowerCase() === (word.text || '').trim().toLowerCase());
       if(match) conflicts.push({imported:word, existing:match, groupId});
-      else wordsToAdd.push({id:crypto.randomUUID ? crypto.randomUUID() : 'w_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), text:word.text || '', meaning:word.meaning || '', example:word.example || '', groupId, revealed:false, read:Boolean(word.read)});
+      else wordsToAdd.push({id:crypto.randomUUID ? crypto.randomUUID() : 'w_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), text:word.text || '', language:word.language || 'en', pronunciation:word.pronunciation || '', meaning:word.meaning || '', example:word.example || '', groupId, revealed:false, read:Boolean(word.read)});
     });
     const notePlan = createNoteImportPlan(toArray(imported.notes), toArray(existing.notes));
     pendingImport = {groupsToAdd, wordsToAdd, conflicts, notes:notePlan.notesToAdd, noteConflicts:notePlan.conflicts};

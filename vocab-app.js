@@ -18,6 +18,27 @@ import { createEmptyModel, createId, escapeHtml, sortByPosition } from './src/fe
 import { createImportPlan } from './src/features/import-export/mergePlan.js';
 
 const STORAGE_KEY = 'wordnest_data_v1';
+const localRevealState = { meaning: new Set(), pronunciation: new Set() };
+
+function loadLocalRevealState(uid){
+  for(const kind of Object.keys(localRevealState)){
+    try{
+      const saved = JSON.parse(localStorage.getItem(`wordnest_revealed_${kind}_v1_${uid}`) || '[]');
+      localRevealState[kind] = new Set(Array.isArray(saved) ? saved : []);
+    }catch{
+      localRevealState[kind] = new Set();
+    }
+  }
+}
+
+function saveLocalRevealState(kind){
+  if(!currentUser) return;
+  try{
+    localStorage.setItem(`wordnest_revealed_${kind}_v1_${currentUser.uid}`, JSON.stringify([...localRevealState[kind]]));
+  }catch(error){
+    console.warn('Could not save local practice state.', error);
+  }
+}
 
 // Firebase runtime state
 initFirebase();
@@ -30,6 +51,7 @@ async function startUserSync(uid){
   if(currentListenerUid === uid) return;
   if(stopVocabularySubscription) stopVocabularySubscription();
   currentListenerUid = uid;
+  loadLocalRevealState(uid);
 
   // start realtime listener
   stopVocabularySubscription = subscribeToVocabulary(uid, normalized => {
@@ -53,11 +75,18 @@ let data = createEmptyModel();
 setAppState({ data, vocabulary: data.words, groups: data.groups });
 
 function replaceData(nextData){
-  data = nextData;
+  data = {
+    ...nextData,
+    words: nextData.words.map(word => ({
+      ...word,
+      revealed: localRevealState.meaning.has(word.id)
+    }))
+  };
   setAppState({ data, vocabulary: data.words, groups: data.groups });
 }
 let searchQuery = '';
 let searchTimer = null;
+let searchHideTimer = null;
 let rearrangeWords = false;
 let groupModalMode = 'create'; // 'create' | 'rename'
 let editingWordId = null;
@@ -65,6 +94,15 @@ let pendingEditSave = null;
 let groupPendingDelete = null;
 let wordPendingDelete = null;
 let openMenuGroupId = null;
+
+function syncAddLanguageFields(){
+  const isKorean = document.getElementById('languageInput').value === 'ko';
+  document.getElementById('wordInput').placeholder = isKorean ? 'Korean word' : 'English word';
+  document.getElementById('pronunciationInput').hidden = !isKorean;
+}
+
+document.getElementById('languageInput').addEventListener('change', syncAddLanguageFields);
+syncAddLanguageFields();
 
 function saveData(){
   // All user data is persisted in Firebase only.
@@ -156,6 +194,8 @@ function renderGroups(){
 function renderWords(){
   const grid = document.getElementById('wordGrid');
   grid.innerHTML = '';
+  grid.classList.remove('loading-grid');
+  grid.setAttribute('aria-busy', 'false');
   // Ensure activeGroup exists; do not switch the user's current group on partial updates.
   // Only set a default when there is no activeGroup but groups are available.
   if(!data.activeGroup && data.groups && data.groups.length > 0){
@@ -235,6 +275,9 @@ function renderWords(){
     const wordEl = document.createElement('p');
     wordEl.className = 'word';
     wordEl.textContent = w.text;
+    const languageEl = document.createElement('span');
+    languageEl.className = 'word-language';
+    languageEl.textContent = w.language === 'ko' ? 'Korean' : 'English';
 
     const meaningBtn = document.createElement('button');
     if(w.revealed){
@@ -246,17 +289,39 @@ function renderWords(){
     }
     meaningBtn.onclick = () => {
       if(!requireAuth()) return;
-      if(currentUser){
-        updateWord(currentUser.uid, w.id, { revealed: !w.revealed }).then(()=>{}).catch(err=>{ console.error(err); showToast('Update failed'); });
-      } else {
-        w.revealed = !w.revealed;
-        saveData(); render();
-      }
+      if(localRevealState.meaning.has(w.id)) localRevealState.meaning.delete(w.id);
+      else localRevealState.meaning.add(w.id);
+      saveLocalRevealState('meaning');
+      w.revealed = localRevealState.meaning.has(w.id);
+      renderWords();
     };
 
+    let pronunciationBtn = null;
+    if(w.language === 'ko'){
+      pronunciationBtn = document.createElement('button');
+      const pronunciationRevealed = localRevealState.pronunciation.has(w.id);
+      pronunciationBtn.className = pronunciationRevealed ? 'meaning-revealed' : 'meaning-toggle';
+      pronunciationBtn.textContent = pronunciationRevealed
+        ? (w.pronunciation || 'Pronunciation not added')
+        : 'tap to see pronunciation';
+      pronunciationBtn.onclick = () => {
+        if(!requireAuth()) return;
+        if(localRevealState.pronunciation.has(w.id)) localRevealState.pronunciation.delete(w.id);
+        else localRevealState.pronunciation.add(w.id);
+        saveLocalRevealState('pronunciation');
+        renderWords();
+      };
+    }
+
+    const wordDetails = document.createElement('div');
+    wordDetails.className = 'word-details';
+    wordDetails.appendChild(meaningBtn);
+    if(pronunciationBtn) wordDetails.appendChild(pronunciationBtn);
+
     card.appendChild(actions);
+    card.appendChild(languageEl);
     card.appendChild(wordEl);
-    card.appendChild(meaningBtn);
+    card.appendChild(wordDetails);
 
     if(w.example && w.example.trim()){
       const exEl = document.createElement('p');
@@ -277,11 +342,29 @@ function highlightWordInExample(example, word){
   return escaped.replace(re, '<b>$1</b>');
 }
 
+function closeAddWordModal(){
+  const backdrop = document.getElementById('addWordBackdrop');
+  backdrop.classList.remove('show');
+  backdrop.setAttribute('aria-hidden', 'true');
+}
+
+document.getElementById('openAddWordBtn').addEventListener('click', () => {
+  if(!requireAuth()) return;
+  syncAddLanguageFields();
+  const backdrop = document.getElementById('addWordBackdrop');
+  backdrop.classList.add('show');
+  backdrop.setAttribute('aria-hidden', 'false');
+  document.getElementById('wordInput').focus();
+});
+document.getElementById('closeAddWordBtn').addEventListener('click', closeAddWordModal);
+
 document.getElementById('addWordBtn').onclick = () => {
   if(!requireAuth()) return;
   const wordInput = document.getElementById('wordInput');
   const meaningInput = document.getElementById('meaningInput');
   const exampleInput = document.getElementById('exampleInput');
+  const pronunciationInput = document.getElementById('pronunciationInput');
+  const languageInput = document.getElementById('languageInput');
   const text = wordInput.value.trim();
   if(!text){
     wordInput.style.borderColor = '#B5502F';
@@ -292,6 +375,8 @@ document.getElementById('addWordBtn').onclick = () => {
   const newWord = {
     id: createId(),
     text: text,
+    language: languageInput.value,
+    pronunciation: languageInput.value === 'ko' ? pronunciationInput.value.trim() : '',
     meaning: meaningInput.value.trim(),
     example: exampleInput.value.trim(),
     groupId: data.activeGroup,
@@ -315,13 +400,20 @@ document.getElementById('addWordBtn').onclick = () => {
   wordInput.value = '';
   meaningInput.value = '';
   exampleInput.value = '';
-  wordInput.focus();
+  pronunciationInput.value = '';
+  closeAddWordModal();
 };
 
 document.getElementById('wordInput').addEventListener('keydown', e => {
   if(e.key === 'Enter') document.getElementById('meaningInput').focus();
 });
 document.getElementById('meaningInput').addEventListener('keydown', e => {
+  if(e.key === 'Enter'){
+    const pronunciationInput = document.getElementById('pronunciationInput');
+    document.getElementById(pronunciationInput.hidden ? 'exampleInput' : 'pronunciationInput').focus();
+  }
+});
+document.getElementById('pronunciationInput').addEventListener('keydown', e => {
   if(e.key === 'Enter') document.getElementById('exampleInput').focus();
 });
 document.getElementById('exampleInput').addEventListener('keydown', e => {
@@ -426,10 +518,58 @@ document.getElementById('confirmAuthBtn').onclick = async () => {
 };
 
 /* ---- Search ---- */
-document.getElementById('searchInput').addEventListener('input', e => {
-  searchQuery = e.target.value.trim();
+const searchControl = document.getElementById('searchControl');
+const searchInput = document.getElementById('searchInput');
+const searchToggleBtn = document.getElementById('searchToggleBtn');
+
+function closeSearch(){
+  clearTimeout(searchHideTimer);
+  searchControl.classList.remove('open');
+  searchToggleBtn.setAttribute('aria-expanded', 'false');
+  searchToggleBtn.setAttribute('aria-label', 'Open search');
+  searchToggleBtn.title = 'Search';
+  searchInput.setAttribute('aria-hidden', 'true');
+  searchInput.tabIndex = -1;
+  searchInput.value = '';
+  searchQuery = '';
+  clearTimeout(searchTimer);
+  renderWords();
+  searchToggleBtn.focus();
+}
+
+function scheduleSearchHide(){
+  clearTimeout(searchHideTimer);
+  if(searchInput.value.trim()) return;
+  searchHideTimer = setTimeout(() => {
+    if(!searchInput.value.trim()) closeSearch();
+  }, 3000);
+}
+
+searchToggleBtn.addEventListener('click', () => {
+  if(searchControl.classList.contains('open')){
+    closeSearch();
+    return;
+  }
+  searchControl.classList.add('open');
+  searchToggleBtn.setAttribute('aria-expanded', 'true');
+  searchToggleBtn.setAttribute('aria-label', 'Close search');
+  searchToggleBtn.title = 'Close search';
+  searchInput.setAttribute('aria-hidden', 'false');
+  searchInput.tabIndex = 0;
+  requestAnimationFrame(() => searchInput.focus());
+  scheduleSearchHide();
+});
+
+document.getElementById('searchCloseBtn').addEventListener('click', closeSearch);
+searchInput.addEventListener('keydown', event => {
+  if(event.key === 'Escape') closeSearch();
+});
+searchInput.addEventListener('input', event => {
+  searchQuery = event.target.value.trim();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => renderWords(), 120);
+  if(searchQuery) clearTimeout(searchHideTimer);
+  else scheduleSearchHide();
 });
 
 const wordGrid = document.getElementById('wordGrid');
@@ -437,7 +577,8 @@ let draggedWordId = null;
 const rearrangeWordsBtn = document.getElementById('rearrangeWordsBtn');
 rearrangeWordsBtn.addEventListener('click', () => {
   rearrangeWords = !rearrangeWords;
-  rearrangeWordsBtn.textContent = rearrangeWords ? 'Rearrange: on' : 'Rearrange: off';
+  rearrangeWordsBtn.setAttribute('aria-label', rearrangeWords ? 'Stop rearranging words' : 'Rearrange words');
+  rearrangeWordsBtn.title = rearrangeWords ? 'Stop rearranging words' : 'Rearrange words';
   rearrangeWordsBtn.setAttribute('aria-pressed', String(rearrangeWords));
   renderWords();
   if(rearrangeWords && searchQuery) showToast('Clear search to rearrange words');
@@ -638,6 +779,9 @@ function openEditModal(wordId){
   const w = data.words.find(w => w.id === wordId);
   if(!w) return;
   document.getElementById('editWordInput').value = w.text;
+  document.getElementById('editLanguageInput').value = w.language || 'en';
+  document.getElementById('editPronunciationInput').value = w.pronunciation || '';
+  syncEditLanguageFields();
   document.getElementById('editMeaningInput').value = w.meaning || '';
   document.getElementById('editExampleInput').value = w.example || '';
   document.getElementById('editModalBackdrop').classList.add('show');
@@ -661,7 +805,8 @@ document.getElementById('saveEditBtn').onclick = () => {
   }
   textInput.style.borderColor = '';
   const w = data.words.find(w => w.id === editingWordId);
-  const newVals = { text, meaning: document.getElementById('editMeaningInput').value.trim(), example: document.getElementById('editExampleInput').value.trim() };
+  const language = document.getElementById('editLanguageInput').value;
+  const newVals = { language, text, pronunciation: language === 'ko' ? document.getElementById('editPronunciationInput').value.trim() : '', meaning: document.getElementById('editMeaningInput').value.trim(), example: document.getElementById('editExampleInput').value.trim() };
   if(!w) return;
   pendingEditSave = {word:w, values:newVals};
   document.getElementById('editConfirmBackdrop').classList.add('show');
@@ -690,6 +835,14 @@ document.getElementById('confirmEditBtn').onclick = () => {
   closeEditConfirmation();
   closeEditModal();
 };
+
+function syncEditLanguageFields(){
+  const isKorean = document.getElementById('editLanguageInput').value === 'ko';
+  document.getElementById('editWordInput').placeholder = isKorean ? 'Korean word' : 'English word';
+  document.getElementById('editPronunciationInput').hidden = !isKorean;
+}
+
+document.getElementById('editLanguageInput').addEventListener('change', syncEditLanguageFields);
 
 // Enter-key navigation inside edit modal: move focus forward, save on final Enter
 document.getElementById('editWordInput').addEventListener('keydown', e => {

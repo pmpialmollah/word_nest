@@ -19,7 +19,13 @@ export function normalizeVocabularySnapshot(snapshot) {
 
   const words = Object.keys(snapshot.words || {}).map(key => {
     const word = snapshot.words[key];
-    return word ? (word.id ? word : { ...word, id: key }) : null;
+    return word ? {
+      ...word,
+      id: word.id || key,
+      language: word.language || 'en',
+      pronunciation: word.pronunciation || '',
+      revealed: false
+    } : null;
   }).filter(Boolean);
 
   const notes = Object.keys(snapshot.notes || {}).map(key => {

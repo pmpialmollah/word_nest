@@ -22,12 +22,15 @@ export function createImportPlan(imported, currentData) {
     const groupId = groupIdMap[importedWord.groupId];
     if (!groupId) return;
     const existing = currentData.words.find(word =>
-      word.groupId === groupId && word.text.trim().toLowerCase() === (importedWord.text || '').trim().toLowerCase()
+      word.groupId === groupId && (word.language || 'en') === (importedWord.language || 'en') &&
+      word.text.trim().toLowerCase() === (importedWord.text || '').trim().toLowerCase()
     );
     if (existing) conflicts.push({ imported: importedWord, existing, groupId });
     else wordsToAdd.push({
       id: createId(),
       text: importedWord.text || '',
+      language: importedWord.language || 'en',
+      pronunciation: importedWord.pronunciation || '',
       meaning: importedWord.meaning || '',
       example: importedWord.example || '',
       groupId,
