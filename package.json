@@ -4,12 +4,14 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "node dev.js",
+    "dev:tts": "node tts_server.js",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
-    "firebase": "^12.4.0"
+    "firebase": "^12.4.0",
+    "node-edge-tts": "^1.2.12"
   },
   "devDependencies": {
     "vite": "^7.1.7"

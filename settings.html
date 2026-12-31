@@ -30,6 +30,24 @@
     </section>
 
     <section class="settings-section">
+      <p class="settings-label">Pronunciation</p>
+      <div class="voice-preferences">
+        <div class="voice-preference">
+          <label for="voiceGender">Voice</label>
+          <select id="voiceGender">
+            <option value="female">Female</option>
+            <option value="male">Male</option>
+          </select>
+        </div>
+        <div class="voice-preference">
+          <div class="voice-pitch-heading"><label for="voicePitch">Pitch</label><output id="voicePitchValue" for="voicePitch" aria-live="polite">0%</output></div>
+          <input id="voicePitch" type="range" min="-20" max="20" step="1" value="0">
+          <div class="voice-pitch-scale" aria-hidden="true"><span>Lower</span><span>Higher</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="settings-section">
       <p class="settings-label">Your data</p>
       <p class="settings-help">Move your complete Word Nest backup between devices. Words, groups and sticky notes are included together.</p>
       <div class="settings-data-actions">

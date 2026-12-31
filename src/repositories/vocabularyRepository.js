@@ -25,8 +25,25 @@ export function getAccountData(uid) {
   return getUserOnce(uid);
 }
 
-export function subscribeToVocabulary(uid, callback) {
-  return listenToUser(uid, snapshot => callback(normalizeVocabularySnapshot(snapshot)));
+export function subscribeToVocabulary(uid, callback, onError) {
+  return listenToUser(uid, (snapshot, metadata) => {
+    const normalized = normalizeVocabularySnapshot(snapshot);
+    callback(normalized, metadata);
+
+    if (metadata?.source !== 'remote' && metadata?.source !== 'offline-cache') return;
+    const timestampUpdates = {};
+    const timestampsById = new Map(normalized.words.map(word => [word.id, word.createdAt]));
+    for (const [key, word] of Object.entries(snapshot?.words || {})) {
+      if (!word || Number.isFinite(word.createdAt)) continue;
+      const createdAt = timestampsById.get(word.id || key);
+      if (createdAt !== undefined) timestampUpdates[`words/${key}/createdAt`] = createdAt;
+    }
+    if (Object.keys(timestampUpdates).length) {
+      updateUserChild(uid, '', timestampUpdates).catch(error => {
+        console.error('Could not save word creation timestamps.', error);
+      });
+    }
+  }, onError);
 }
 
 export function subscribeToNotes(uid, callback) {
@@ -34,7 +51,11 @@ export function subscribeToNotes(uid, callback) {
 }
 
 export function addWord(uid, word) {
-  return setUserChild(uid, `words/${word.id}`, { ...word, revealed: false });
+  return setUserChild(uid, `words/${word.id}`, {
+    ...word,
+    createdAt: Number.isFinite(word.createdAt) ? word.createdAt : Date.now(),
+    revealed: false
+  });
 }
 
 export function updateWord(uid, wordId, changes) {

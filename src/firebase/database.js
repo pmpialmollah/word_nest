@@ -98,7 +98,7 @@ function emitSyncStatus(uid) {
 }
 
 function publish(uid, snapshot) {
-  for (const callback of listeners.get(uid) || []) callback(snapshot);
+  for (const callback of listeners.get(uid) || []) callback(snapshot, { source: 'local' });
 }
 
 async function performRemoteOperation(uid, operation) {
@@ -165,19 +165,28 @@ export async function getUserOnce(uid) {
   }
 }
 
-export function listenToUser(uid, callback) {
+export function listenToUser(uid, callback, onError) {
   if (!listeners.has(uid)) listeners.set(uid, new Set());
   listeners.get(uid).add(callback);
   const cached = readCache(uid);
-  if (cached !== null || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-    callback(projectedSnapshot(uid, cached));
+  if (cached !== null) {
+    callback(projectedSnapshot(uid, cached), {
+      source: typeof navigator !== 'undefined' && !navigator.onLine ? 'offline-cache' : 'cache'
+    });
   }
-  const unsubscribe = onValue(userRef(uid), snapshot => {
-    const projected = projectedSnapshot(uid, snapshot.val());
-    writeCache(uid, projected);
-    callback(projected);
-    void flushPending(uid);
-  });
+  const unsubscribe = onValue(
+    userRef(uid),
+    snapshot => {
+      const projected = projectedSnapshot(uid, snapshot.val());
+      writeCache(uid, projected);
+      callback(projected, { source: 'remote' });
+      void flushPending(uid);
+    },
+    error => {
+      if (onError) onError(error);
+      else console.error('Realtime database listener failed.', error);
+    }
+  );
   emitSyncStatus(uid);
   return () => {
     unsubscribe();

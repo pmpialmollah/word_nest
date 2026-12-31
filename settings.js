@@ -3,6 +3,7 @@ import { initFirebase } from './src/firebase/config.js';
 import { onAuthStateChanged, signOutUser } from './src/firebase/auth.js';
 import { showAuthenticatedShell, showUnauthorized } from './src/app/app.js';
 import { createNoteImportPlan } from './src/features/notes/mergePlan.js';
+import { readPronunciationPreferences, savePronunciationPreferences as persistPronunciationPreferences } from './src/features/pronunciation/preferences.js';
 
 let currentUser = null;
 let backupData = {groups:[], activeGroup:'', words:[], notes:[]};
@@ -22,6 +23,27 @@ function showToast(message){
   const toast = document.getElementById('toast'); toast.textContent = message; toast.classList.add('show');
   clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('show'), 2400);
 }
+const voiceGenderInput = document.getElementById('voiceGender');
+const voicePitchInput = document.getElementById('voicePitch');
+const voicePitchValue = document.getElementById('voicePitchValue');
+const pronunciationPreferences = readPronunciationPreferences();
+voiceGenderInput.value = pronunciationPreferences.gender;
+voicePitchInput.value = pronunciationPreferences.pitch;
+function updatePitchValue(){
+  const pitch = Number(voicePitchInput.value);
+  voicePitchValue.textContent = `${pitch > 0 ? '+' : ''}${pitch}%`;
+}
+function savePronunciationPreferences(){
+  persistPronunciationPreferences(
+    voiceGenderInput.value,
+    Number(voicePitchInput.value)
+  );
+  showToast('Pronunciation settings saved');
+}
+voiceGenderInput.addEventListener('change', savePronunciationPreferences);
+voicePitchInput.addEventListener('input', updatePitchValue);
+voicePitchInput.addEventListener('change', savePronunciationPreferences);
+updatePitchValue();
 function exportData(){
   const blob = new Blob([JSON.stringify(backupData, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url;

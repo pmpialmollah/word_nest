@@ -13,16 +13,19 @@
 
 <div class="app">
   <header class="top">
-    <div>
-      <h1><a class="brand-link" href="index.html" aria-label="Reload Word Nest">Word Nest</a></h1>
-      <div class="tagline">Your Vocabulary, According To You</div>
-      <nav class="page-nav" aria-label="Pages">
-        <a class="active" href="index.html">Words</a>
-        <a href="notes.html">Sticky notes</a>
-      </nav>
+    <div class="brand-lockup">
+      <span class="brand-mark" aria-hidden="true">WN</span>
+      <div class="brand-copy">
+        <h1><a class="brand-link" href="index.html" aria-label="Reload Word Nest">Word Nest</a></h1>
+        <div class="tagline">Your vocabulary workspace</div>
+      </div>
     </div>
-    <div class="stat-pill" id="totalCount">0 words</div>
-    <div id="authArea" style="display:flex; align-items:center; gap:8px;">
+    <nav class="page-nav" aria-label="Pages">
+      <a class="active" href="index.html" aria-current="page">Words</a>
+      <a href="notes.html">Sticky notes</a>
+    </nav>
+    <div class="top-actions">
+      <div class="stat-pill" id="totalCount">0 words</div>
       <a class="settings-link" href="settings.html" title="Settings" aria-label="Settings">&#9881;</a>
     </div>
   </header>
@@ -65,11 +68,7 @@
   </div>
 </div>
 
-  <div class="word-grid loading-grid" id="wordGrid" aria-busy="true">
-    <div class="word-loading-card" aria-hidden="true"><span class="word-loading-line title"></span><span class="word-loading-line"></span><span class="word-loading-line short"></span></div>
-    <div class="word-loading-card" aria-hidden="true"><span class="word-loading-line title"></span><span class="word-loading-line"></span><span class="word-loading-line short"></span></div>
-    <div class="word-loading-card" aria-hidden="true"><span class="word-loading-line title"></span><span class="word-loading-line"></span><span class="word-loading-line short"></span></div>
-  </div>
+  <div class="word-grid loading-grid" id="wordGrid" aria-busy="true"></div>
 </div>
 
 <button class="add-word-fab" id="openAddWordBtn" type="button" title="Add word" aria-label="Add word"><span aria-hidden="true">+</span></button>

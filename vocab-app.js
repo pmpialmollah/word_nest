@@ -16,8 +16,13 @@ import { finishDataLoading, showAuthenticatedShell, showUnauthorized } from './s
 import { setAppState } from './src/app/state.js';
 import { createEmptyModel, createId, escapeHtml, sortByPosition } from './src/features/vocabulary/model.js';
 import { createImportPlan } from './src/features/import-export/mergePlan.js';
+import { readPronunciationPreferences } from './src/features/pronunciation/preferences.js';
 
 const STORAGE_KEY = 'wordnest_data_v1';
+const wordAddedAtFormatter = new Intl.DateTimeFormat(undefined, {
+  dateStyle:'medium',
+  timeStyle:'short'
+});
 const localRevealState = { meaning: new Set(), pronunciation: new Set() };
 
 function loadLocalRevealState(uid){
@@ -45,22 +50,47 @@ initFirebase();
 let currentUser = null;
 let currentListenerUid = null;
 let stopVocabularySubscription = null;
+let vocabularyReady = false;
+let hasVocabularyCache = false;
+let vocabularyLoadFailed = false;
 
 async function startUserSync(uid){
   // avoid duplicate listeners
   if(currentListenerUid === uid) return;
   if(stopVocabularySubscription) stopVocabularySubscription();
   currentListenerUid = uid;
+  vocabularyReady = false;
+  hasVocabularyCache = false;
+  vocabularyLoadFailed = false;
   loadLocalRevealState(uid);
 
   // start realtime listener
-  stopVocabularySubscription = subscribeToVocabulary(uid, normalized => {
+  stopVocabularySubscription = subscribeToVocabulary(uid, (normalized, metadata) => {
+    if(metadata?.source === 'cache' || metadata?.source === 'offline-cache'){
+      hasVocabularyCache = true;
+    }
     const previous = data;
     replaceData(normalized);
     saveData();
+    const canShowSnapshot = metadata?.source === 'remote'
+      || metadata?.source === 'cache'
+      || metadata?.source === 'offline-cache'
+      || vocabularyReady;
+    if(!canShowSnapshot) return;
+    vocabularyReady = true;
+    vocabularyLoadFailed = false;
     if(groupsNeedRefresh(previous, normalized)) renderGroups();
-    renderWords();
     finishDataLoading();
+    renderWords();
+  }, error => {
+    console.error('Could not load vocabulary from Firebase.', error);
+    vocabularyReady = true;
+    vocabularyLoadFailed = !hasVocabularyCache;
+    finishDataLoading();
+    renderWords();
+    showToast(hasVocabularyCache
+      ? 'Could not connect; showing saved vocabulary'
+      : 'Could not load your vocabulary');
   });
 }
 
@@ -94,6 +124,18 @@ let pendingEditSave = null;
 let groupPendingDelete = null;
 let wordPendingDelete = null;
 let openMenuGroupId = null;
+let activePronunciationAudio = null;
+const pronunciationAudioCache = new Map();
+const pronunciationAudioRequests = new Map();
+const pronunciationPreloadQueue = [];
+const pronunciationQueuedRequests = new Map();
+const pronunciationPreloadWords = new WeakMap();
+const MAX_AUTOMATIC_PRONUNCIATION_PRELOADS = 2;
+let pronunciationPreloadActive = 0;
+let pronunciationPreloadObserver = null;
+let pronunciationQueueResumeAt = 0;
+let pronunciationQueueTimer = null;
+let automaticPronunciationPreloadCount = 0;
 
 function syncAddLanguageFields(){
   const isKorean = document.getElementById('languageInput').value === 'ko';
@@ -122,11 +164,240 @@ function showToast(msg){
   showToast._timer = setTimeout(() => t.classList.remove('show'), 2200);
 }
 
+function pronunciationCacheKey(text, language, preferences){
+  return JSON.stringify([text.trim(), language, preferences.gender, preferences.pitch]);
+}
+
+async function preparePronunciationAudio(text, language, preferences = readPronunciationPreferences()){
+  const key = pronunciationCacheKey(text, language, preferences);
+  const cached = pronunciationAudioCache.get(key);
+  if(cached) return cached;
+  if(pronunciationAudioRequests.has(key)) return pronunciationAudioRequests.get(key);
+
+  const request = (async () => {
+    const response = await fetch('/api/tts', {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json' },
+      body:JSON.stringify({ text, language, gender:preferences.gender, pitch:preferences.pitch })
+    });
+    if(!response.ok){
+      let message = 'Speech service is unavailable';
+      try{
+        const body = await response.json();
+        if(body.error) message = body.error;
+      }catch{}
+      const error = new Error(message);
+      if(response.status === 429){
+        const retryAfter = Number(response.headers.get('Retry-After') || 60);
+        error.message = `Speech service busy. Try again in ${retryAfter} seconds.`;
+        error.retryAfter = retryAfter;
+      }
+      throw error;
+    }
+    const audioBlob = await response.blob();
+    if(!audioBlob.size) throw new Error('Speech service returned no audio');
+
+    const audioUrl = URL.createObjectURL(audioBlob);
+    const audio = new Audio(audioUrl);
+    audio.preload = 'auto';
+    audio.volume = 1;
+    audio.muted = false;
+    audio.setAttribute('aria-hidden', 'true');
+    audio.style.position = 'fixed';
+    audio.style.width = '1px';
+    audio.style.height = '1px';
+    audio.style.opacity = '0';
+    audio.style.pointerEvents = 'none';
+    audio.addEventListener('ended', () => {
+      if(activePronunciationAudio === audio) activePronunciationAudio = null;
+    });
+    audio.addEventListener('error', () => {
+      if(activePronunciationAudio === audio) activePronunciationAudio = null;
+    });
+    document.body.appendChild(audio);
+    audio.load();
+    const entry = { audio, url:audioUrl };
+    pronunciationAudioCache.set(key, entry);
+    return entry;
+  })();
+  pronunciationAudioRequests.set(key, request);
+  try{
+    return await request;
+  }finally{
+    if(pronunciationAudioRequests.get(key) === request) pronunciationAudioRequests.delete(key);
+  }
+}
+
+function queuePronunciationAudio(text, language, priority = false){
+  const preferences = readPronunciationPreferences();
+  const key = pronunciationCacheKey(text, language, preferences);
+  if(pronunciationAudioCache.has(key) || pronunciationAudioRequests.has(key)){
+    return preparePronunciationAudio(text, language, preferences);
+  }
+  const retryAfter = Math.ceil((pronunciationQueueResumeAt - Date.now()) / 1000);
+  if(priority && retryAfter > 0){
+    const error = new Error(`Speech service busy. Try again in ${retryAfter} seconds.`);
+    error.retryAfter = retryAfter;
+    return Promise.reject(error);
+  }
+  const existing = pronunciationQueuedRequests.get(key);
+  if(existing){
+    if(priority){
+      const index = pronunciationPreloadQueue.indexOf(existing.item);
+      if(index > 0){
+        pronunciationPreloadQueue.splice(index, 1);
+        pronunciationPreloadQueue.unshift(existing.item);
+      }
+    }
+    return existing.promise;
+  }
+
+  let resolveRequest;
+  let rejectRequest;
+  const promise = new Promise((resolve, reject) => {
+    resolveRequest = resolve;
+    rejectRequest = reject;
+  });
+  const item = { key, text, language, preferences, resolve:resolveRequest, reject:rejectRequest };
+  pronunciationQueuedRequests.set(key, { item, promise });
+  if(priority) pronunciationPreloadQueue.unshift(item);
+  else pronunciationPreloadQueue.push(item);
+  startPronunciationPreloads();
+  return promise;
+}
+
+function startPronunciationPreloads(){
+  if(pronunciationPreloadActive || !pronunciationPreloadQueue.length) return;
+  const wait = pronunciationQueueResumeAt - Date.now();
+  if(wait > 0){
+    if(!pronunciationQueueTimer){
+      pronunciationQueueTimer = setTimeout(() => {
+        pronunciationQueueTimer = null;
+        startPronunciationPreloads();
+      }, wait);
+    }
+    return;
+  }
+  const item = pronunciationPreloadQueue.shift();
+  pronunciationQueuedRequests.delete(item.key);
+  pronunciationPreloadActive = 1;
+  let retryAfter = 0;
+  void preparePronunciationAudio(item.text, item.language, item.preferences)
+    .then(item.resolve)
+    .catch(error => {
+      retryAfter = error.retryAfter || 0;
+      item.reject(error);
+    })
+    .finally(() => {
+      pronunciationPreloadActive = 0;
+      if(retryAfter) pronunciationQueueResumeAt = Date.now() + retryAfter * 1000;
+      startPronunciationPreloads();
+    });
+}
+
+function observePronunciationForPreload(card, word){
+  if(typeof IntersectionObserver === 'undefined'){
+    if(automaticPronunciationPreloadCount >= MAX_AUTOMATIC_PRONUNCIATION_PRELOADS) return;
+    automaticPronunciationPreloadCount++;
+    void queuePronunciationAudio(word.text, word.language).catch(error => {
+      console.warn(`Could not preload pronunciation for "${word.text}".`, error);
+    });
+    return;
+  }
+  if(!pronunciationPreloadObserver){
+    pronunciationPreloadObserver = new IntersectionObserver(entries => {
+      for(const entry of entries){
+        if(!entry.isIntersecting) continue;
+        pronunciationPreloadObserver.unobserve(entry.target);
+        if(automaticPronunciationPreloadCount >= MAX_AUTOMATIC_PRONUNCIATION_PRELOADS) continue;
+        const observedWord = pronunciationPreloadWords.get(entry.target);
+        if(!observedWord) continue;
+        automaticPronunciationPreloadCount++;
+        void queuePronunciationAudio(observedWord.text, observedWord.language).catch(error => {
+          console.warn(`Could not preload pronunciation for "${observedWord.text}".`, error);
+        });
+      }
+    }, { rootMargin:'0px', threshold:0.3 });
+  }
+  pronunciationPreloadWords.set(card, word);
+  pronunciationPreloadObserver.observe(card);
+}
+
+async function playEdgePronunciation(text, language){
+  try{
+    const { audio } = await queuePronunciationAudio(text, language, true);
+    if(activePronunciationAudio && activePronunciationAudio !== audio){
+      activePronunciationAudio.pause();
+      activePronunciationAudio.currentTime = 0;
+    }
+    activePronunciationAudio = audio;
+    audio.currentTime = 0;
+    await audio.play();
+  }catch(error){
+    if(activePronunciationAudio){
+      activePronunciationAudio.pause();
+      activePronunciationAudio = null;
+    }
+    playBrowserPronunciation(text, language);
+  }
+}
+
+function playBrowserPronunciation(text, language){
+  if(!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined'){
+    throw new Error('Pronunciation is unavailable in this browser');
+  }
+
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = language === 'ko' ? 'ko-KR' : 'en-US';
+  utterance.rate = language === 'ko' ? 0.9 : 0.85;
+  const preferences = readPronunciationPreferences();
+  utterance.pitch = Math.max(0.5, Math.min(1.5, 1 + preferences.pitch / 40));
+
+  const voices = window.speechSynthesis.getVoices();
+  const matchingVoice = voices.find(voice => voice.lang
+    && voice.lang.toLowerCase().replace('_', '-').startsWith(utterance.lang.toLowerCase().slice(0, 2)));
+  if(matchingVoice) utterance.voice = matchingVoice;
+
+  window.speechSynthesis.speak(utterance);
+}
+
+function hasPreparedPronunciation(text, language){
+  const key = pronunciationCacheKey(text, language, readPronunciationPreferences());
+  return pronunciationAudioCache.has(key);
+}
+
 function render(){
   renderGroups();
   renderWords();
   saveData();
 }
+
+function renderWordSkeletons(grid){
+  const columnCount = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(/\s+/).length);
+  const skeletonCount = columnCount * 2;
+  if(grid.childElementCount === skeletonCount
+    && grid.querySelectorAll('.word-loading-card').length === skeletonCount) return;
+
+  grid.replaceChildren();
+  for(let index = 0; index < skeletonCount; index++){
+    const card = document.createElement('div');
+    card.className = 'word-loading-card';
+    card.setAttribute('aria-hidden', 'true');
+    for(const lineClass of ['title', '', 'short']){
+      const line = document.createElement('span');
+      line.className = `word-loading-line${lineClass ? ` ${lineClass}` : ''}`;
+      card.appendChild(line);
+    }
+    grid.appendChild(card);
+  }
+}
+
+window.addEventListener('resize', () => {
+  if(document.documentElement.classList.contains('data-loading')){
+    renderWordSkeletons(document.getElementById('wordGrid'));
+  }
+});
 
 function groupsNeedRefresh(previous, next){
   if(previous.activeGroup !== next.activeGroup || previous.groups.length !== next.groups.length) return true;
@@ -193,9 +464,25 @@ function renderGroups(){
 
 function renderWords(){
   const grid = document.getElementById('wordGrid');
+  if(document.documentElement.classList.contains('data-loading')){
+    renderWordSkeletons(grid);
+    grid.classList.add('loading-grid');
+    grid.setAttribute('aria-busy', 'true');
+    return;
+  }
+  if(pronunciationPreloadObserver){
+    pronunciationPreloadObserver.disconnect();
+    pronunciationPreloadObserver = null;
+  }
   grid.innerHTML = '';
   grid.classList.remove('loading-grid');
   grid.setAttribute('aria-busy', 'false');
+  if(vocabularyLoadFailed){
+    grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">' +
+      '<span class="word-serif">Could not load your words.</span>Check your connection and reload the page.' +
+      '</div>';
+    return;
+  }
   // Ensure activeGroup exists; do not switch the user's current group on partial updates.
   // Only set a default when there is no activeGroup but groups are available.
   if(!data.activeGroup && data.groups && data.groups.length > 0){
@@ -272,12 +559,73 @@ function renderWords(){
     actions.appendChild(editBtn);
     actions.appendChild(delBtn);
 
+    const wordHeading = document.createElement('div');
+    wordHeading.className = 'word-heading';
+    const wordMain = document.createElement('div');
+    wordMain.className = 'word-main';
     const wordEl = document.createElement('p');
     wordEl.className = 'word';
     wordEl.textContent = w.text;
+    const speakBtn = document.createElement('button');
+    speakBtn.className = 'word-icon-btn word-speak-btn';
+    speakBtn.type = 'button';
+    speakBtn.title = 'Play pronunciation';
+    speakBtn.setAttribute('aria-label', `Play pronunciation for ${w.text}`);
+    speakBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M18.5 5.5a9 9 0 0 1 0 13"></path></svg>';
+    speakBtn.onclick = async event => {
+      event.stopPropagation();
+      try{
+        if(!hasPreparedPronunciation(w.text, w.language)) showToast('Preparing pronunciation');
+        await playEdgePronunciation(w.text, w.language);
+        showToast('Playing pronunciation');
+      }catch(error){
+        console.error('Could not play pronunciation.', error);
+        showToast(error.retryAfter
+          ? `Speech service busy; retry in ${error.retryAfter}s`
+          : error.message === 'Failed to fetch'
+            ? 'Cannot reach pronunciation service'
+            : error.message || 'Pronunciation failed');
+      }
+    };
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'word-icon-btn word-copy-btn';
+    copyBtn.type = 'button';
+    copyBtn.title = 'Copy word';
+    copyBtn.setAttribute('aria-label', `Copy ${w.text}`);
+    copyBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"></path></svg>';
+    copyBtn.onclick = async event => {
+      event.stopPropagation();
+      try{
+        if(!navigator.clipboard) throw new Error('Clipboard API unavailable');
+        await navigator.clipboard.writeText(w.text);
+        showToast('Word copied');
+      }catch(error){
+        const temporaryInput = document.createElement('textarea');
+        temporaryInput.value = w.text;
+        temporaryInput.style.position = 'fixed';
+        temporaryInput.style.opacity = '0';
+        document.body.appendChild(temporaryInput);
+        temporaryInput.select();
+        const copied = document.execCommand('copy');
+        temporaryInput.remove();
+        showToast(copied ? 'Word copied' : 'Copy failed');
+      }
+    };
+    wordMain.appendChild(wordEl);
+    wordMain.appendChild(speakBtn);
+    wordHeading.appendChild(wordMain);
+    wordHeading.appendChild(copyBtn);
     const languageEl = document.createElement('span');
     languageEl.className = 'word-language';
     languageEl.textContent = w.language === 'ko' ? 'Korean' : 'English';
+    const addedAt = document.createElement('time');
+    addedAt.className = 'word-added-at';
+    if(Number.isFinite(w.createdAt)){
+      addedAt.dateTime = new Date(w.createdAt).toISOString();
+      addedAt.textContent = `Added ${wordAddedAtFormatter.format(w.createdAt)}`;
+    }else{
+      addedAt.textContent = 'Added date unavailable';
+    }
 
     const meaningBtn = document.createElement('button');
     if(w.revealed){
@@ -320,18 +668,26 @@ function renderWords(){
 
     card.appendChild(actions);
     card.appendChild(languageEl);
-    card.appendChild(wordEl);
+    card.appendChild(wordHeading);
     card.appendChild(wordDetails);
 
     if(w.example && w.example.trim()){
       const exEl = document.createElement('p');
       exEl.className = 'example-line';
-      exEl.innerHTML = highlightWordInExample(w.example, w.text);
+      const exampleLabel = document.createElement('strong');
+      exampleLabel.className = 'example-label';
+      exampleLabel.textContent = 'Ex: ';
+      const exampleText = document.createElement('span');
+      exampleText.innerHTML = highlightWordInExample(w.example, w.text);
+      exEl.append(exampleLabel, exampleText);
       card.appendChild(exEl);
     }
+    card.appendChild(addedAt);
 
     grid.appendChild(card);
+    observePronunciationForPreload(card, w);
   });
+
 }
 
 function highlightWordInExample(example, word){
@@ -346,6 +702,10 @@ function closeAddWordModal(){
   const backdrop = document.getElementById('addWordBackdrop');
   backdrop.classList.remove('show');
   backdrop.setAttribute('aria-hidden', 'true');
+}
+
+function scrollToPageTop(){
+  window.scrollTo({ top:0, behavior:'smooth' });
 }
 
 document.getElementById('openAddWordBtn').addEventListener('click', () => {
@@ -375,6 +735,7 @@ document.getElementById('addWordBtn').onclick = () => {
   const newWord = {
     id: createId(),
     text: text,
+    createdAt: Date.now(),
     language: languageInput.value,
     pronunciation: languageInput.value === 'ko' ? pronunciationInput.value.trim() : '',
     meaning: meaningInput.value.trim(),
@@ -384,18 +745,24 @@ document.getElementById('addWordBtn').onclick = () => {
     read: false
   };
   const activeWords = data.words.filter(word => word.groupId === data.activeGroup);
-  if(activeWords.length && activeWords.every(word => Number.isFinite(word.position))){
-    newWord.position = Math.min(...activeWords.map(word => word.position)) - 1;
-  }
+  newWord.position = activeWords.reduce((minimum, word) =>
+    Number.isFinite(word.position) ? Math.min(minimum, word.position) : minimum, 0) - 1;
+  searchQuery = '';
+  document.getElementById('searchInput').value = '';
   if(currentUser){
     // write single word to cloud; listener will update UI
     addWord(currentUser.uid, newWord).then(() => {
       showToast('Saved');
-    }).catch(err => { showToast('Save failed'); console.error(err); });
+      scrollToPageTop();
+    }).catch(err => {
+      showToast('Save failed');
+      console.error(err);
+    });
   } else {
     data.words.unshift(newWord);
     saveData();
     render();
+    scrollToPageTop();
   }
   wordInput.value = '';
   meaningInput.value = '';
