@@ -1,5 +1,24 @@
 import '../vocab-app.css';
 
+const functionToggle = document.querySelector('.function-collapse-toggle');
+const functionContent = functionToggle && document.getElementById(functionToggle.getAttribute('aria-controls'));
+if (functionToggle && functionContent) {
+  const mobileViewport = window.matchMedia('(max-width: 720px)');
+  const setFunctionsCollapsed = collapsed => {
+    functionContent.classList.toggle('is-collapsed', collapsed);
+    functionToggle.setAttribute('aria-expanded', String(!collapsed));
+    functionToggle.querySelector('.function-collapse-label').textContent = collapsed
+      ? 'Show functions'
+      : 'Hide functions';
+  };
+
+  setFunctionsCollapsed(mobileViewport.matches);
+  mobileViewport.addEventListener('change', event => setFunctionsCollapsed(event.matches));
+  functionToggle.addEventListener('click', () => {
+    setFunctionsCollapsed(!functionContent.classList.contains('is-collapsed'));
+  });
+}
+
 const syncStatus = document.createElement('div');
 syncStatus.className = 'sync-status';
 syncStatus.setAttribute('role', 'status');

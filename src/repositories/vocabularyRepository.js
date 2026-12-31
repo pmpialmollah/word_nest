@@ -94,6 +94,26 @@ export function deleteNote(uid, noteId) {
   return removeUserChild(uid, `notes/${noteId}`);
 }
 
+export function addNoteGroup(uid, group) {
+  return setUserChild(uid, `noteGroups/${group.id}`, group);
+}
+
+export function renameNoteGroup(uid, groupId, name) {
+  return updateUserChild(uid, `noteGroups/${groupId}`, { name });
+}
+
+export function removeNoteGroup(uid, groupId, fallbackGroupId, notes) {
+  const changes = { [`noteGroups/${groupId}`]: null };
+  notes
+    .filter(note => note.groupId === groupId)
+    .forEach(note => { changes[`notes/${note.id}/groupId`] = fallbackGroupId; });
+  return updateUserChild(uid, '', changes);
+}
+
+export function setActiveNoteGroup(uid, groupId) {
+  return setUserChild(uid, 'activeNoteGroup', groupId);
+}
+
 export function addGroup(uid, group) {
   return setUserChild(uid, `groups/${group.id}`, group);
 }

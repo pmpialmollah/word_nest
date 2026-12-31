@@ -10,54 +10,110 @@
 </head>
 <body class="notes-page dashboard-page">
   <main class="notes-app">
-    <header class="notes-header">
-      <div>
-        <h1>Sticky notes</h1>
-        <p>Keep small reminders close.</p>
+    <header class="top">
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">WN</span>
+        <div class="brand-copy">
+          <h1><a class="brand-link" href="index.html" aria-label="Reload Word Nest">Word Nest</a></h1>
+          <div class="tagline">Your vocabulary workspace</div>
+        </div>
+      </div>
+      <div class="page-switcher">
         <nav class="page-nav" aria-label="Pages">
           <a href="index.html">Words</a>
-          <a class="active" href="notes.html">Sticky notes</a>
+          <a class="active" href="notes.html" aria-current="page">Sticky notes</a>
         </nav>
+        <div class="stat-pill" id="noteCount">0 notes</div>
       </div>
-      <div class="notes-header-actions">
+      <div class="top-actions">
         <a class="settings-link" href="settings.html" title="Settings" aria-label="Settings">&#9881;</a>
       </div>
     </header>
 
-    <section class="note-composer" aria-label="Create a note">
-      <input id="noteTitleInput" type="text" maxlength="80" placeholder="Note title (optional)">
-      <div class="editor-toolbar" role="toolbar" aria-label="Note formatting">
-        <button type="button" data-format="bold" title="Bold"><strong>B</strong></button>
-        <button type="button" data-format="italic" title="Italic"><em>I</em></button>
-        <button type="button" data-format="underline" title="Underline"><u>U</u></button>
-        <button type="button" data-format="insertUnorderedList" title="Bulleted list" aria-label="Bulleted list">&#8226;</button>
-        <button type="button" data-format="insertOrderedList" title="Numbered list" aria-label="Numbered list">1.</button>
-        <button type="button" class="toolbar-action" data-editor-action="copy" title="Copy selected text">Copy</button>
-        <button type="button" class="toolbar-action" data-editor-action="paste" title="Paste text">Paste</button>
-      </div>
-      <div id="noteTextInput" class="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Write a thought, reminder, or flashcard..."></div>
-      <div class="composer-footer">
-        <div class="color-picker" aria-label="Choose note color">
-          <button class="color-dot yellow selected" data-color="yellow" aria-label="Yellow note"></button>
-          <button class="color-dot pink" data-color="pink" aria-label="Pink note"></button>
-          <button class="color-dot blue" data-color="blue" aria-label="Blue note"></button>
-          <button class="color-dot green" data-color="green" aria-label="Green note"></button>
+    <button class="function-collapse-toggle" type="button" aria-controls="noteFunctionContent" aria-expanded="false">
+      <span class="function-collapse-label">Show functions</span>
+      <span class="function-collapse-icon" aria-hidden="true"></span>
+    </button>
+    <div class="function-section-content is-collapsed" id="noteFunctionContent">
+    <div class="groups-row note-groups-row" id="noteGroupsRow" role="group" aria-label="Note groups"></div>
+
+    <section class="toolbar-area notes-controls" aria-label="Sticky note controls">
+      <div class="toolbar-primary-row">
+        <div class="search-control" id="noteSearchControl">
+          <button class="search-toggle" id="noteSearchToggleBtn" type="button" aria-label="Open search" title="Search notes" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.4"></circle><path d="m15.5 15.5 5 5"></path></svg>
+          </button>
+          <input type="text" id="noteSearchInput" class="search-input" placeholder="Search notes" aria-label="Search notes" aria-hidden="true" tabindex="-1">
+          <button class="search-close" id="noteSearchCloseBtn" type="button" aria-label="Close search" title="Close search">&times;</button>
         </div>
-        <button class="add-btn" id="addNoteBtn">Add note</button>
+        <div class="io-buttons">
+          <button class="io-btn rearrange-btn" id="rearrangeNotesBtn" type="button" aria-label="Rearrange notes" title="Rearrange notes" aria-pressed="false"><span class="rearrange-icon" aria-hidden="true">↕</span></button>
+          <button class="io-btn" id="markAllNotesBtn" type="button" title="Mark all notes read or unread">Mark all</button>
+        </div>
+      </div>
+      <div class="toolbar-filters">
+        <div class="note-filters" role="group" aria-label="Filter notes">
+          <button class="filter-btn active" data-filter="all" aria-pressed="true"><span>All</span><span class="filter-count" id="allNotesCount">0</span></button>
+          <button class="filter-btn" data-filter="unread" aria-pressed="false"><span>Unread</span><span class="filter-count" id="unreadNotesCount">0</span></button>
+          <button class="filter-btn" data-filter="read" aria-pressed="false"><span>Read</span><span class="filter-count" id="readNotesCount">0</span></button>
+        </div>
       </div>
     </section>
-
-    <div class="notes-toolbar">
-      <span id="noteCount">0 notes</span>
-      <div class="note-filters" role="group" aria-label="Filter notes">
-        <button class="filter-btn rearrange-toggle" id="rearrangeNotesBtn" type="button" aria-pressed="false">Rearrange: off</button>
-        <button class="filter-btn active" data-filter="all">All</button>
-        <button class="filter-btn" data-filter="unread">Unread</button>
-        <button class="filter-btn" data-filter="read">Read</button>
-      </div>
     </div>
     <section class="notes-grid" id="notesGrid" aria-live="polite"></section>
   </main>
+
+  <button class="add-note-fab" id="openAddNoteBtn" type="button" title="Add note" aria-label="Add note"><span aria-hidden="true">+</span></button>
+
+  <div class="modal-backdrop" id="addNoteBackdrop" aria-hidden="true">
+    <section class="modal note-modal note-create-modal" role="dialog" aria-modal="true" aria-labelledby="addNoteTitle">
+      <h2 id="addNoteTitle">Add a sticky note</h2>
+      <button class="note-create-close" id="closeAddNoteBtn" type="button" title="Close dialog" aria-label="Close add note dialog">&times;</button>
+      <div class="note-composer">
+        <input id="noteTitleInput" type="text" maxlength="80" placeholder="Note title (optional)">
+        <div class="editor-toolbar" role="toolbar" aria-label="Note formatting">
+          <button type="button" data-format="bold" title="Bold"><strong>B</strong></button>
+          <button type="button" data-format="italic" title="Italic"><em>I</em></button>
+          <button type="button" data-format="underline" title="Underline"><u>U</u></button>
+          <button type="button" data-format="insertUnorderedList" title="Bulleted list" aria-label="Bulleted list">&#8226;</button>
+          <button type="button" data-format="insertOrderedList" title="Numbered list" aria-label="Numbered list">1.</button>
+          <button type="button" class="toolbar-action" data-editor-action="copy" title="Copy selected text">Copy</button>
+          <button type="button" class="toolbar-action" data-editor-action="paste" title="Paste text">Paste</button>
+        </div>
+        <div id="noteTextInput" class="rich-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Write a thought, reminder, or flashcard..."></div>
+        <div class="composer-footer">
+          <div class="color-picker" aria-label="Choose note color">
+            <button class="color-dot yellow selected" data-color="yellow" aria-label="Yellow note"></button>
+            <button class="color-dot pink" data-color="pink" aria-label="Pink note"></button>
+            <button class="color-dot blue" data-color="blue" aria-label="Blue note"></button>
+            <button class="color-dot green" data-color="green" aria-label="Green note"></button>
+          </div>
+          <button class="add-btn" id="addNoteBtn" type="button">Add note</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop" id="noteGroupModalBackdrop">
+    <div class="modal">
+      <h3 id="noteGroupModalTitle">New note group</h3>
+      <input type="text" id="noteGroupNameInput" maxlength="40" placeholder="e.g. Reminders">
+      <div class="modal-actions">
+        <button id="cancelNoteGroupBtn" type="button">cancel</button>
+        <button class="primary" id="saveNoteGroupBtn" type="button">Create</button>
+      </div>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="deleteNoteGroupBackdrop">
+    <div class="modal">
+      <h3>Delete note group?</h3>
+      <p id="deleteNoteGroupMessage"></p>
+      <div class="modal-actions">
+        <button id="cancelDeleteNoteGroupBtn" type="button">cancel</button>
+        <button class="primary danger-primary" id="confirmDeleteNoteGroupBtn" type="button">delete group</button>
+      </div>
+    </div>
+  </div>
 
   <div class="modal-backdrop" id="editNoteBackdrop">
     <div class="modal note-modal">

@@ -118,6 +118,7 @@ let searchQuery = '';
 let searchTimer = null;
 let searchHideTimer = null;
 let rearrangeWords = false;
+let activeWordFilter = 'all';
 let groupModalMode = 'create'; // 'create' | 'rename'
 let editingWordId = null;
 let pendingEditSave = null;
@@ -490,7 +491,16 @@ function renderWords(){
     try{ saveData(); }catch(e){}
   }
 
-  let words = sortByPosition(data.words.filter(w => w.groupId === data.activeGroup));
+  const groupWords = sortByPosition(data.words.filter(w => w.groupId === data.activeGroup));
+  const unreadCount = groupWords.filter(word => !word.read).length;
+  document.getElementById('totalCount').textContent = data.words.length + ' words';
+  document.getElementById('allWordsCount').textContent = groupWords.length;
+  document.getElementById('unreadWordsCount').textContent = unreadCount;
+  document.getElementById('readWordsCount').textContent = groupWords.length - unreadCount;
+
+  let words = groupWords;
+  if(activeWordFilter === 'read') words = words.filter(word => word.read);
+  else if(activeWordFilter === 'unread') words = words.filter(word => !word.read);
 
   if(searchQuery){
     const q = searchQuery.toLowerCase();
@@ -500,15 +510,9 @@ function renderWords(){
     );
   }
 
-  document.getElementById('totalCount').textContent = data.words.length + ' words';
-
   if(words.length === 0){
-    const msg = searchQuery
-      ? 'No words found.'
-      : 'There are no words in this group yet.';
-    const sub = searchQuery
-      ? 'Try something else.'
-      : 'Start by adding an English word from above.';
+    const msg = searchQuery ? 'No words found.' : activeWordFilter === 'unread' ? 'No unread words.' : activeWordFilter === 'read' ? 'No read words yet.' : 'There are no words in this group yet.';
+    const sub = searchQuery ? 'Try something else.' : activeWordFilter === 'all' ? 'Start by adding an English word from above.' : 'Words will appear here when they match this filter.';
     grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">' +
       '<span class="word-serif">' + msg + '</span>' + sub +
       '</div>';
@@ -520,8 +524,8 @@ function renderWords(){
     const card = document.createElement('div');
     card.className = 'word-card' + (w.read ? ' read' : '');
     card.dataset.wordId = w.id;
-    card.draggable = rearrangeWords && !searchQuery;
-    if(rearrangeWords && !searchQuery) card.title = 'Drag to rearrange';
+    card.draggable = rearrangeWords && !searchQuery && activeWordFilter === 'all';
+    if(card.draggable) card.title = 'Drag to rearrange';
 
     // right-side actions (mark / edit / delete)
     const actions = document.createElement('div');
@@ -939,6 +943,16 @@ searchInput.addEventListener('input', event => {
   else scheduleSearchHide();
 });
 
+document.querySelectorAll('[data-word-filter]').forEach(button => button.addEventListener('click', () => {
+  activeWordFilter = button.dataset.wordFilter;
+  document.querySelectorAll('[data-word-filter]').forEach(item => {
+    item.classList.toggle('active', item === button);
+    item.setAttribute('aria-pressed', String(item === button));
+  });
+  renderWords();
+  if(rearrangeWords && activeWordFilter !== 'all') showToast('Switch to All words to rearrange');
+}));
+
 const wordGrid = document.getElementById('wordGrid');
 let draggedWordId = null;
 const rearrangeWordsBtn = document.getElementById('rearrangeWordsBtn');
@@ -948,11 +962,11 @@ rearrangeWordsBtn.addEventListener('click', () => {
   rearrangeWordsBtn.title = rearrangeWords ? 'Stop rearranging words' : 'Rearrange words';
   rearrangeWordsBtn.setAttribute('aria-pressed', String(rearrangeWords));
   renderWords();
-  if(rearrangeWords && searchQuery) showToast('Clear search to rearrange words');
+  if(rearrangeWords && (searchQuery || activeWordFilter !== 'all')) showToast('Clear search and switch to All words to rearrange');
 });
 wordGrid.addEventListener('dragstart', event => {
   const card = event.target.closest('.word-card[draggable="true"]');
-  if(!card || !rearrangeWords || searchQuery || !currentUser) return;
+  if(!card || !rearrangeWords || searchQuery || activeWordFilter !== 'all' || !currentUser) return;
   draggedWordId = card.dataset.wordId;
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData('text/plain', draggedWordId);
@@ -966,7 +980,7 @@ wordGrid.addEventListener('dragover', event => {
 });
 wordGrid.addEventListener('drop', async event => {
   const card = event.target.closest('.word-card[draggable="true"]');
-  if(!card || !rearrangeWords || !draggedWordId || !currentUser) return;
+  if(!card || !rearrangeWords || !draggedWordId || activeWordFilter !== 'all' || !currentUser) return;
   event.preventDefault();
   const words = sortByPosition(data.words.filter(word => word.groupId === data.activeGroup));
   const draggedIndex = words.findIndex(word => word.id === draggedWordId);
