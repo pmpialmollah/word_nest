@@ -1,5 +1,3 @@
-import '../vocab-app.css';
-
 const scrollProgress = document.createElement('div');
 scrollProgress.className = 'scroll-progress';
 scrollProgress.setAttribute('role', 'img');
