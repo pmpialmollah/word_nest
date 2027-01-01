@@ -32,36 +32,44 @@
     </div>
   </header>
 
-  <button class="function-collapse-toggle" type="button" aria-controls="wordFunctionContent" aria-expanded="false">
-    <span class="function-collapse-label">Show functions</span>
-    <span class="function-collapse-icon" aria-hidden="true"></span>
-  </button>
-  <div class="function-section-content is-collapsed" id="wordFunctionContent">
-  <div class="groups-row" id="groupsRow"></div>
+  <div class="page-search" role="search" aria-label="Search words">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.4"></circle><path d="m15.5 15.5 5 5"></path></svg>
+    <input type="text" id="searchInput" class="search-input" placeholder="Search words or meaning" aria-label="Search words or meaning">
+  </div>
 
-  <section class="toolbar-area" aria-label="Word list controls">
-    <div class="toolbar-primary-row">
-      <div class="search-control" id="searchControl">
-        <button class="search-toggle" id="searchToggleBtn" type="button" aria-label="Open search" title="Search" aria-expanded="false">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.4"></circle><path d="m15.5 15.5 5 5"></path></svg>
-        </button>
-        <input type="text" id="searchInput" class="search-input" placeholder="Search words or meaning" aria-hidden="true" tabindex="-1">
-        <button class="search-close" id="searchCloseBtn" type="button" aria-label="Close search" title="Close search">&times;</button>
-      </div>
-      <div class="io-buttons">
-        <button class="io-btn rearrange-btn" id="rearrangeWordsBtn" type="button" aria-label="Rearrange words" title="Rearrange words" aria-pressed="false"><span class="rearrange-icon" aria-hidden="true">↕</span></button>
-        <button class="io-btn" id="markAllBtn" title="Mark all read/unread"><span>mark all</span></button>
-      </div>
-    </div>
-    <div class="toolbar-filters">
-      <div class="note-filters word-filters" role="group" aria-label="Filter words">
-        <button class="filter-btn active" data-word-filter="all" aria-pressed="true"><span>All</span><span class="filter-count" id="allWordsCount">0</span></button>
-        <button class="filter-btn" data-word-filter="unread" aria-pressed="false"><span>Unread</span><span class="filter-count" id="unreadWordsCount">0</span></button>
-        <button class="filter-btn" data-word-filter="read" aria-pressed="false"><span>Read</span><span class="filter-count" id="readWordsCount">0</span></button>
+  <section class="function-panel" aria-label="Word functions">
+    <button class="function-collapse-toggle" type="button" aria-controls="wordFunctionContent" aria-expanded="false" aria-label="Show functions">
+      <span class="function-collapse-icon" aria-hidden="true"></span>
+      <span class="function-collapse-copy">
+        <span class="function-collapse-label">Functions</span>
+        <span class="function-collapse-description">Groups and filters</span>
+      </span>
+      <span class="function-collapse-state" aria-hidden="true">Show</span>
+    </button>
+    <div class="function-section-content is-collapsed" id="wordFunctionContent" inert>
+      <div class="function-section-inner">
+        <div class="groups-row" id="groupsRow"></div>
+
+        <section class="toolbar-area" aria-label="Word list controls">
+          <div class="toolbar-controls-row">
+            <div class="toolbar-primary-row">
+              <div class="io-buttons">
+                <button class="io-btn rearrange-btn" id="rearrangeWordsBtn" type="button" aria-label="Rearrange words" title="Rearrange words" aria-pressed="false"><span class="rearrange-icon" aria-hidden="true">↕</span></button>
+                <button class="io-btn" id="markAllBtn" title="Mark all read/unread"><span>mark all</span></button>
+              </div>
+            </div>
+            <div class="toolbar-filters">
+              <div class="note-filters word-filters" role="group" aria-label="Filter words">
+                <button class="filter-btn active" data-word-filter="all" aria-pressed="true"><span>All</span><span class="filter-count" id="allWordsCount">0</span></button>
+                <button class="filter-btn" data-word-filter="unread" aria-pressed="false"><span>Unread</span><span class="filter-count" id="unreadWordsCount">0</span></button>
+                <button class="filter-btn" data-word-filter="read" aria-pressed="false"><span>Read</span><span class="filter-count" id="readWordsCount">0</span></button>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </section>
-  </div>
 
 <div class="modal-backdrop" id="addWordBackdrop" aria-hidden="true">
   <div class="modal add-word-modal" role="dialog" aria-modal="true" aria-labelledby="addWordTitle">

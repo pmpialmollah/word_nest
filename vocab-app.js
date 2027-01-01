@@ -116,7 +116,6 @@ function replaceData(nextData){
 }
 let searchQuery = '';
 let searchTimer = null;
-let searchHideTimer = null;
 let rearrangeWords = false;
 let activeWordFilter = 'all';
 let groupModalMode = 'create'; // 'create' | 'rename'
@@ -376,7 +375,8 @@ function render(){
 
 function renderWordSkeletons(grid){
   const columnCount = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(/\s+/).length);
-  const skeletonCount = columnCount * 2;
+  const rowCount = window.matchMedia('(max-width: 720px)').matches ? 3 : 2;
+  const skeletonCount = columnCount * rowCount;
   if(grid.childElementCount === skeletonCount
     && grid.querySelectorAll('.word-loading-card').length === skeletonCount) return;
 
@@ -889,58 +889,11 @@ document.getElementById('confirmAuthBtn').onclick = async () => {
 };
 
 /* ---- Search ---- */
-const searchControl = document.getElementById('searchControl');
 const searchInput = document.getElementById('searchInput');
-const searchToggleBtn = document.getElementById('searchToggleBtn');
-
-function closeSearch(){
-  clearTimeout(searchHideTimer);
-  searchControl.classList.remove('open');
-  searchToggleBtn.setAttribute('aria-expanded', 'false');
-  searchToggleBtn.setAttribute('aria-label', 'Open search');
-  searchToggleBtn.title = 'Search';
-  searchInput.setAttribute('aria-hidden', 'true');
-  searchInput.tabIndex = -1;
-  searchInput.value = '';
-  searchQuery = '';
-  clearTimeout(searchTimer);
-  renderWords();
-  searchToggleBtn.focus();
-}
-
-function scheduleSearchHide(){
-  clearTimeout(searchHideTimer);
-  if(searchInput.value.trim()) return;
-  searchHideTimer = setTimeout(() => {
-    if(!searchInput.value.trim()) closeSearch();
-  }, 3000);
-}
-
-searchToggleBtn.addEventListener('click', () => {
-  if(searchControl.classList.contains('open')){
-    closeSearch();
-    return;
-  }
-  searchControl.classList.add('open');
-  searchToggleBtn.setAttribute('aria-expanded', 'true');
-  searchToggleBtn.setAttribute('aria-label', 'Close search');
-  searchToggleBtn.title = 'Close search';
-  searchInput.setAttribute('aria-hidden', 'false');
-  searchInput.tabIndex = 0;
-  requestAnimationFrame(() => searchInput.focus());
-  scheduleSearchHide();
-});
-
-document.getElementById('searchCloseBtn').addEventListener('click', closeSearch);
-searchInput.addEventListener('keydown', event => {
-  if(event.key === 'Escape') closeSearch();
-});
 searchInput.addEventListener('input', event => {
   searchQuery = event.target.value.trim();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => renderWords(), 120);
-  if(searchQuery) clearTimeout(searchHideTimer);
-  else scheduleSearchHide();
 });
 
 document.querySelectorAll('[data-word-filter]').forEach(button => button.addEventListener('click', () => {

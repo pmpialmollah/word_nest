@@ -20,6 +20,8 @@ import { createId, sortByPosition } from './src/features/vocabulary/model.js';
 const STORAGE_KEY = 'wordnest_data_v1';
 const NOTE_COLORS = ['yellow', 'pink', 'blue', 'green'];
 const DEFAULT_NOTE_GROUP = {id:'notes_default', name:'General'};
+const noteAddedAtFormatter = new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'});
+const noteTilts = new Map();
 let currentUser = null;
 let currentListenerUid = null;
 let stopNotesSubscription = null;
@@ -56,6 +58,12 @@ function requireAuth(){
 }
 function noteId(){
   return 'n_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,8);
+}
+function noteTilt(note){
+  if(!noteTilts.has(note.id)){
+    noteTilts.set(note.id, `${(Math.random() * 3.6 - 1.8).toFixed(2)}deg`);
+  }
+  return noteTilts.get(note.id);
 }
 function sanitizeRichText(value){
   const template = document.createElement('template');
@@ -143,7 +151,8 @@ function searchableNoteText(note){
 }
 function renderNoteSkeletons(grid){
   const columnCount = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(/\s+/).length);
-  const skeletonCount = columnCount * 2;
+  const rowCount = window.matchMedia('(max-width: 720px)').matches ? 3 : 2;
+  const skeletonCount = columnCount * rowCount;
   if(grid.childElementCount === skeletonCount && grid.querySelectorAll('.note-loading-card').length === skeletonCount) return;
   grid.replaceChildren();
   for(let index = 0; index < skeletonCount; index++){
@@ -278,34 +287,42 @@ function renderNotes(){
     grid.innerHTML = '<div class="notes-empty"><strong>' + emptyTitle + '</strong><span>' + emptyMessage + '</span></div>';
     return;
   }
-  notes.forEach((note, index) => {
+  notes.forEach(note => {
     const card = document.createElement('article');
     card.className = 'sticky-note ' + (NOTE_COLORS.includes(note.color) ? note.color : 'yellow') + (note.read ? ' read' : '');
     card.dataset.noteId = note.id;
     card.draggable = rearrangeNotes && activeFilter === 'all' && !noteSearchQuery;
     card.title = card.draggable ? 'Drag to rearrange' : '';
-    card.style.setProperty('--note-tilt', index % 3 === 1 ? '-1.1deg' : index % 3 === 2 ? '0.8deg' : '0deg');
-    const pin = document.createElement('span'); pin.className = 'note-pin'; pin.setAttribute('aria-hidden', 'true');
+    card.style.setProperty('--note-tilt', noteTilt(note));
+    const actions = document.createElement('div'); actions.className = 'card-actions note-actions';
+    const readBtn = makeAction(note.read ? 'Mark as unread' : 'Mark as read', note.read ? '✓' : '○', () => toggleRead(note), 'icon-btn mark-btn');
+    const editBtn = makeAction('Edit note', '✎', () => openEditNote(note), 'icon-btn');
+    const deleteBtn = makeAction('Delete note', '×', () => openDeleteNote(note), 'icon-btn del-btn');
+    actions.append(readBtn, editBtn, deleteBtn);
     const title = document.createElement('h2'); title.textContent = note.title || 'Untitled note';
     const text = document.createElement('div'); text.className = 'note-body'; text.innerHTML = noteMarkup(note);
     const date = document.createElement('time');
     const createdAt = Number.isFinite(note.createdAt) ? note.createdAt : note.updatedAt;
     if(Number.isFinite(createdAt)){
       date.dateTime = new Date(createdAt).toISOString();
-      date.textContent = 'Added ' + new Intl.DateTimeFormat(undefined, {dateStyle:'medium'}).format(createdAt);
+      date.textContent = 'Added ' + noteAddedAtFormatter.format(createdAt);
+    }else{
+      date.textContent = 'Added date unavailable';
     }
     date.className = 'note-created';
-    const actions = document.createElement('div'); actions.className = 'note-actions';
-    const readBtn = makeAction(note.read ? 'Mark unread' : 'Mark read', note.read ? 'Read' : 'Unread', () => toggleRead(note));
-    const editBtn = makeAction('Edit note', 'Edit', () => openEditNote(note));
-    const deleteBtn = makeAction('Delete note', 'Delete', () => openDeleteNote(note)); deleteBtn.classList.add('delete-note-btn');
-    actions.append(readBtn, editBtn, deleteBtn);
-    card.append(pin, title, text, date, actions);
+    card.append(actions, title, text, date);
     grid.appendChild(card);
   });
 }
-function makeAction(label, text, handler){
-  const button = document.createElement('button'); button.type = 'button'; button.title = label; button.textContent = text; button.onclick = handler; return button;
+function makeAction(label, text, handler, className){
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.textContent = text;
+  button.onclick = event => { event.stopPropagation(); handler(); };
+  return button;
 }
 function selectColor(color, edit = false){
   if(!NOTE_COLORS.includes(color)) return;
@@ -477,11 +494,9 @@ async function deleteNoteGroup(){
 }
 function toggleRead(note){
   if(!requireAuth()) return;
-  openConfirmation(note.read ? 'Mark this note as unread?' : 'Mark this note as read?', () => {
-    const update = {read:!note.read, updatedAt:Date.now()};
-    if(currentUser) updateNote(currentUser.uid, note.id, update).catch(error => {console.error(error); showToast('Update failed');});
-    else { Object.assign(note, update); persistLocal(); }
-  });
+  const update = {read:!note.read, updatedAt:Date.now()};
+  if(currentUser) updateNote(currentUser.uid, note.id, update).catch(error => {console.error(error); showToast('Update failed');});
+  else { Object.assign(note, update); persistLocal(); }
 }
 function openEditNote(note){
   if(!requireAuth()) return;
@@ -666,38 +681,16 @@ document.querySelectorAll('.filter-btn[data-filter]').forEach(button => button.a
   renderNotes();
   if(rearrangeNotes && activeFilter !== 'all') showToast('Switch to All notes to rearrange');
 }));
-const noteSearchControl = document.getElementById('noteSearchControl');
 const noteSearchInput = document.getElementById('noteSearchInput');
-const noteSearchToggleBtn = document.getElementById('noteSearchToggleBtn');
-function closeNoteSearch(){
-  noteSearchControl.classList.remove('open');
-  noteSearchToggleBtn.setAttribute('aria-expanded', 'false');
-  noteSearchToggleBtn.setAttribute('aria-label', 'Open search');
-  noteSearchInput.setAttribute('aria-hidden', 'true');
-  noteSearchInput.tabIndex = -1;
-  noteSearchInput.value = '';
-  noteSearchQuery = '';
-  renderNotes();
-  noteSearchToggleBtn.focus();
-}
-noteSearchToggleBtn.addEventListener('click', () => {
-  if(noteSearchControl.classList.contains('open')) return closeNoteSearch();
+noteSearchInput.addEventListener('focus', () => {
   if(rearrangeNotes){
     rearrangeNotes = false;
     rearrangeNotesBtn.setAttribute('aria-pressed', 'false');
     rearrangeNotesBtn.setAttribute('aria-label', 'Rearrange notes');
     rearrangeNotesBtn.title = 'Rearrange notes';
+    renderNotes();
   }
-  noteSearchControl.classList.add('open');
-  noteSearchToggleBtn.setAttribute('aria-expanded', 'true');
-  noteSearchToggleBtn.setAttribute('aria-label', 'Close search');
-  noteSearchInput.setAttribute('aria-hidden', 'false');
-  noteSearchInput.tabIndex = 0;
-  requestAnimationFrame(() => noteSearchInput.focus());
-  renderNotes();
 });
-document.getElementById('noteSearchCloseBtn').addEventListener('click', closeNoteSearch);
-noteSearchInput.addEventListener('keydown', event => { if(event.key === 'Escape') closeNoteSearch(); });
 noteSearchInput.addEventListener('input', event => {
   noteSearchQuery = event.target.value.trim().toLocaleLowerCase();
   renderNotes();
