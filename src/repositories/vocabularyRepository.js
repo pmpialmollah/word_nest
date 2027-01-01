@@ -62,6 +62,17 @@ export function updateWord(uid, wordId, changes) {
   return updateUserChild(uid, `words/${wordId}`, { ...changes, revealed: false });
 }
 
+export function addWordRevision(uid, wordId, revision) {
+  return setUserChild(uid, `words/${wordId}/revisionHistory/${revision.id}`, {
+    timestamp: revision.timestamp,
+    color: revision.color
+  });
+}
+
+export function resetWordRevisions(uid, wordId) {
+  return removeUserChild(uid, `words/${wordId}/revisionHistory`);
+}
+
 export function reorderWords(uid, wordIds) {
   const changes = {};
   wordIds.forEach((wordId, position) => {

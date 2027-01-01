@@ -1,3 +1,14 @@
+export const REVISION_COLORS = [
+  { name: 'Yellow', value: '#FFF4D6' },
+  { name: 'Pink', value: '#FCE9E8' },
+  { name: 'Blue', value: '#E8F3F9' },
+  { name: 'Green', value: '#EAF3E7' }
+];
+
+const revisionColorsByValue = new Map(
+  REVISION_COLORS.map(color => [color.value.toLowerCase(), color.value])
+);
+
 export function createEmptyModel() {
   return {
     groups: [{ id: 'default', name: 'general' }],
@@ -26,10 +37,30 @@ export function normalizeVocabularySnapshot(snapshot) {
   const words = Object.keys(snapshot.words || {}).map(key => {
     const word = snapshot.words[key];
     const id = word && (word.id || key);
+    const storedRevisions = word && word.revisionHistory;
+    const revisionEntries = Array.isArray(storedRevisions)
+      ? storedRevisions.map((revision, index) => [revision?.id || String(index), revision])
+      : Object.entries(storedRevisions || {});
     return word ? {
       ...word,
       id,
       createdAt: Number.isFinite(word.createdAt) ? word.createdAt : inferCreatedAt(id) || now,
+      firstReadAt: Number.isFinite(word.firstReadAt) && Number.isFinite(new Date(word.firstReadAt).getTime())
+        ? word.firstReadAt
+        : null,
+      revisionHistory: revisionEntries
+        .filter(([, revision]) => revision &&
+          Number.isFinite(revision.timestamp) &&
+          Number.isFinite(new Date(revision.timestamp).getTime()))
+        .map(([revisionId, revision]) => ({
+          id: revision.id || revisionId,
+          timestamp: revision.timestamp,
+          color: revisionColorsByValue.get(
+            typeof revision.color === 'string' ? revision.color.toLowerCase() : ''
+          )
+        }))
+        .filter(revision => revision.color)
+        .sort((a, b) => a.timestamp - b.timestamp),
       language: word.language || 'en',
       pronunciation: word.pronunciation || '',
       revealed: false

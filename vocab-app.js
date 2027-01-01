@@ -1,12 +1,14 @@
 import {
   addGroup,
   addWord,
+  addWordRevision,
   createGroup,
   deleteGroup,
   deleteWord,
   importVocabulary,
   renameGroup,
   reorderWords,
+  resetWordRevisions,
   setActiveGroup,
   subscribeToVocabulary,
   updateWord,
@@ -19,7 +21,7 @@ import { initFirebase } from './src/firebase/config.js';
 import { onAuthStateChanged, signUpWithEmail, signInWithEmail, signOutUser } from './src/firebase/auth.js';
 import { finishDataLoading, showAuthenticatedShell, showUnauthorized } from './src/app/app.js';
 import { setAppState } from './src/app/state.js';
-import { createEmptyModel, createId, escapeHtml, isGeneralGroup, sortByPosition } from './src/features/vocabulary/model.js';
+import { createEmptyModel, createId, escapeHtml, isGeneralGroup, REVISION_COLORS, sortByPosition } from './src/features/vocabulary/model.js';
 import { createImportPlan } from './src/features/import-export/mergePlan.js';
 import { readPronunciationPreferences } from './src/features/pronunciation/preferences.js';
 
@@ -145,6 +147,11 @@ let pendingEditSave = null;
 let groupPendingDelete = null;
 let wordPendingDelete = null;
 let openMenuGroupId = null;
+let activeRevisionPaletteWordId = null;
+let savingRevisionWordId = null;
+let revisionDetailsReturnFocus = null;
+let activeRevisionDetailsWordId = null;
+let pendingRevisionResetWordId = null;
 let activePronunciationAudio = null;
 const pronunciationAudioCache = new Map();
 const pronunciationAudioRequests = new Map();
@@ -485,6 +492,14 @@ function renderGroups(){
   row.appendChild(newBtn);
 }
 
+function getReadChanges(word, read){
+  const changes = { read };
+  if(read && !word.read && !Number.isFinite(word.firstReadAt)){
+    changes.firstReadAt = Date.now();
+  }
+  return changes;
+}
+
 function renderWords(){
   const grid = document.getElementById('wordGrid');
   if(document.documentElement.classList.contains('data-loading')){
@@ -546,6 +561,9 @@ function renderWords(){
     const card = document.createElement('div');
     card.className = 'word-card' + (w.read ? ' read' : '');
     card.dataset.wordId = w.id;
+    const revisionHistory = Array.isArray(w.revisionHistory) ? w.revisionHistory : [];
+    const latestRevision = revisionHistory[revisionHistory.length - 1];
+    if(latestRevision) card.style.backgroundColor = latestRevision.color;
     card.draggable = rearrangeWords && !searchQuery && activeWordFilter === 'all';
     if(card.draggable) card.title = 'Drag to rearrange';
 
@@ -559,10 +577,11 @@ function renderWords(){
     markBtn.onclick = (e) => {
       e.stopPropagation();
       if(!requireAuth()) return;
+      const changes = getReadChanges(w, !w.read);
       if(currentUser){
-        updateWord(currentUser.uid, w.id, { read: !w.read }).then(()=>{}).catch(err=>{ console.error(err); showToast('Update failed'); });
+        updateWord(currentUser.uid, w.id, changes).catch(err=>{ console.error(err); showToast('Update failed'); });
       } else {
-        w.read = !w.read;
+        Object.assign(w, changes);
         showToast(w.read ? 'Marked as read' : 'Marked as unread');
         saveData(); render();
       }
@@ -652,6 +671,16 @@ function renderWords(){
     }else{
       addedAt.textContent = 'Added date unavailable';
     }
+    const timestamps = document.createElement('div');
+    timestamps.className = 'word-timestamps';
+    timestamps.appendChild(addedAt);
+    if(Number.isFinite(w.firstReadAt)){
+      const firstReadAt = document.createElement('time');
+      firstReadAt.className = 'word-read-at';
+      firstReadAt.dateTime = new Date(w.firstReadAt).toISOString();
+      firstReadAt.textContent = `First read ${wordAddedAtFormatter.format(w.firstReadAt)}`;
+      timestamps.appendChild(firstReadAt);
+    }
 
     const meaningBtn = document.createElement('button');
     if(w.revealed){
@@ -708,13 +737,290 @@ function renderWords(){
       exEl.append(exampleLabel, exampleText);
       card.appendChild(exEl);
     }
-    card.appendChild(addedAt);
+    card.appendChild(timestamps);
+
+    const revisionActions = document.createElement('div');
+    revisionActions.className = 'word-revision-actions';
+    const reviseButton = document.createElement('button');
+    reviseButton.className = 'word-revise-btn';
+    reviseButton.type = 'button';
+    reviseButton.textContent = revisionHistory.length
+      ? `Revise · ${revisionHistory.length}`
+      : 'Revise';
+    reviseButton.setAttribute('aria-label', `Record a revision for ${w.text}`);
+    reviseButton.setAttribute('aria-expanded', String(activeRevisionPaletteWordId === w.id));
+    reviseButton.onclick = event => {
+      event.stopPropagation();
+      if(!requireAuth()) return;
+      activeRevisionPaletteWordId = activeRevisionPaletteWordId === w.id ? null : w.id;
+      renderWords();
+    };
+    const moreButton = document.createElement('button');
+    moreButton.className = 'word-more-btn';
+    moreButton.type = 'button';
+    moreButton.textContent = 'More';
+    moreButton.setAttribute('aria-label', `Show details and revision history for ${w.text}`);
+    moreButton.onclick = event => {
+      event.stopPropagation();
+      openRevisionDetails(w.id);
+    };
+    revisionActions.append(reviseButton, moreButton);
+    card.appendChild(revisionActions);
+
+    if(activeRevisionPaletteWordId === w.id){
+      const palette = document.createElement('div');
+      palette.className = 'revision-palette';
+      palette.setAttribute('role', 'group');
+      palette.setAttribute('aria-label', `Choose a background color for ${w.text}`);
+      const paletteLabel = document.createElement('span');
+      paletteLabel.className = 'revision-palette-label';
+      paletteLabel.textContent = 'Choose color';
+      palette.appendChild(paletteLabel);
+      REVISION_COLORS.forEach(color => {
+        const colorButton = document.createElement('button');
+        colorButton.className = 'revision-color-swatch';
+        colorButton.type = 'button';
+        colorButton.style.backgroundColor = color.value;
+        colorButton.title = color.name;
+        colorButton.setAttribute('aria-label', `${color.name} revision background`);
+        colorButton.disabled = savingRevisionWordId === w.id;
+        colorButton.onclick = event => {
+          event.stopPropagation();
+          recordWordRevision(w.id, color.value);
+        };
+        palette.appendChild(colorButton);
+      });
+      card.appendChild(palette);
+    }
 
     grid.appendChild(card);
     observePronunciationForPreload(card, w);
   });
 
 }
+
+function formatWordTimestamp(timestamp){
+  if(!Number.isFinite(timestamp) || !Number.isFinite(new Date(timestamp).getTime())){
+    return 'Date unavailable';
+  }
+  return wordAddedAtFormatter.format(timestamp);
+}
+
+function appendRevisionDetailRow(container, label, value){
+  const row = document.createElement('div');
+  row.className = 'revision-detail-row';
+  const term = document.createElement('dt');
+  term.textContent = label;
+  const description = document.createElement('dd');
+  description.textContent = value;
+  row.append(term, description);
+  container.appendChild(row);
+}
+
+function openRevisionDetails(wordId){
+  if(!requireAuth()) return;
+  const word = data.words.find(item => item.id === wordId);
+  if(!word) return;
+
+  const backdrop = document.getElementById('revisionDetailsBackdrop');
+  if(!backdrop.classList.contains('show')) revisionDetailsReturnFocus = document.activeElement;
+  activeRevisionDetailsWordId = wordId;
+  renderRevisionDetails(word);
+  backdrop.classList.add('show');
+  backdrop.setAttribute('aria-hidden', 'false');
+  document.getElementById('closeRevisionDetailsIcon').focus();
+}
+
+function renderRevisionDetails(word){
+  const title = document.getElementById('revisionDetailsTitle');
+  const content = document.getElementById('revisionDetailsContent');
+  const resetButton = document.getElementById('resetRevisionHistoryBtn');
+  const revisions = Array.isArray(word.revisionHistory) ? word.revisionHistory : [];
+  title.textContent = `Word details: ${word.text}`;
+  resetButton.hidden = !revisions.length;
+  content.replaceChildren();
+
+  const summary = document.createElement('div');
+  summary.className = 'revision-word-summary';
+  const language = document.createElement('span');
+  language.className = 'word-language';
+  language.textContent = word.language === 'ko' ? 'Korean' : 'English';
+  const wordText = document.createElement('p');
+  wordText.className = 'revision-word-text';
+  wordText.textContent = word.text;
+  summary.append(language, wordText);
+  if(word.meaning){
+    const meaning = document.createElement('p');
+    meaning.className = 'revision-word-description';
+    meaning.textContent = word.meaning;
+    summary.appendChild(meaning);
+  }
+  if(word.pronunciation){
+    const pronunciation = document.createElement('p');
+    pronunciation.className = 'revision-word-description';
+    pronunciation.textContent = `Pronunciation: ${word.pronunciation}`;
+    summary.appendChild(pronunciation);
+  }
+  if(word.example){
+    const example = document.createElement('p');
+    example.className = 'revision-word-description';
+    example.textContent = `Example: ${word.example}`;
+    summary.appendChild(example);
+  }
+  content.appendChild(summary);
+
+  const metadata = document.createElement('dl');
+  metadata.className = 'revision-details-meta';
+  appendRevisionDetailRow(metadata, 'Added', formatWordTimestamp(word.createdAt));
+  appendRevisionDetailRow(
+    metadata,
+    'First marked read',
+    Number.isFinite(word.firstReadAt) ? formatWordTimestamp(word.firstReadAt) : 'Not marked read yet'
+  );
+  appendRevisionDetailRow(metadata, 'Total revisions', String(revisions.length));
+  content.appendChild(metadata);
+
+  const historyTitle = document.createElement('h4');
+  historyTitle.className = 'revision-history-title';
+  historyTitle.textContent = `Revision history (${revisions.length})`;
+  content.appendChild(historyTitle);
+  if(!revisions.length){
+    const empty = document.createElement('p');
+    empty.className = 'revision-history-empty';
+    empty.textContent = 'No revisions recorded yet.';
+    content.appendChild(empty);
+  }else{
+    const historyList = document.createElement('ol');
+    historyList.className = 'revision-history-list';
+    revisions.forEach((revision, index) => {
+      const item = document.createElement('li');
+      const swatch = document.createElement('span');
+      swatch.className = 'revision-history-swatch';
+      swatch.style.backgroundColor = revision.color;
+      swatch.setAttribute('aria-label', `Color ${revision.color}`);
+      const eventLabel = document.createElement('span');
+      eventLabel.className = 'revision-history-number';
+      eventLabel.textContent = `Revision ${index + 1}`;
+      const timestamp = document.createElement('time');
+      timestamp.textContent = formatWordTimestamp(revision.timestamp);
+      if(Number.isFinite(revision.timestamp) && Number.isFinite(new Date(revision.timestamp).getTime())){
+        timestamp.dateTime = new Date(revision.timestamp).toISOString();
+      }
+      item.append(swatch, eventLabel, timestamp);
+      historyList.appendChild(item);
+    });
+    content.appendChild(historyList);
+  }
+}
+
+function closeRevisionDetails(){
+  const backdrop = document.getElementById('revisionDetailsBackdrop');
+  backdrop.classList.remove('show');
+  backdrop.setAttribute('aria-hidden', 'true');
+  if(revisionDetailsReturnFocus && typeof revisionDetailsReturnFocus.focus === 'function'){
+    revisionDetailsReturnFocus.focus();
+  }
+  revisionDetailsReturnFocus = null;
+  activeRevisionDetailsWordId = null;
+}
+
+function openRevisionResetConfirmation(){
+  if(!requireAuth()) return;
+  const word = data.words.find(item => item.id === activeRevisionDetailsWordId);
+  if(!word || !word.revisionHistory?.length) return;
+  pendingRevisionResetWordId = word.id;
+  const backdrop = document.getElementById('revisionResetBackdrop');
+  backdrop.classList.add('show');
+  backdrop.setAttribute('aria-hidden', 'false');
+  document.getElementById('cancelRevisionResetBtn').focus();
+}
+
+function closeRevisionResetConfirmation(restoreFocus = true){
+  const backdrop = document.getElementById('revisionResetBackdrop');
+  backdrop.classList.remove('show');
+  backdrop.setAttribute('aria-hidden', 'true');
+  pendingRevisionResetWordId = null;
+  if(restoreFocus){
+    const resetButton = document.getElementById('resetRevisionHistoryBtn');
+    (resetButton.hidden ? document.getElementById('closeRevisionDetailsIcon') : resetButton).focus();
+  }
+}
+
+async function confirmRevisionReset(){
+  if(!requireAuth() || !pendingRevisionResetWordId) return;
+  const wordId = pendingRevisionResetWordId;
+  const confirmButton = document.getElementById('confirmRevisionResetBtn');
+  confirmButton.disabled = true;
+  try{
+    if(currentUser) await resetWordRevisions(currentUser.uid, wordId);
+    const word = data.words.find(item => item.id === wordId);
+    if(!word) throw new Error('Word no longer exists.');
+    word.revisionHistory = [];
+    if(activeRevisionPaletteWordId === wordId) activeRevisionPaletteWordId = null;
+    saveData();
+    renderWords();
+    closeRevisionResetConfirmation(false);
+    renderRevisionDetails(word);
+    document.getElementById('closeRevisionDetailsIcon').focus();
+    showToast('Revision history reset');
+  }catch(error){
+    console.error('Could not reset word revisions.', error);
+    showToast('Revision reset failed');
+  }finally{
+    confirmButton.disabled = false;
+  }
+}
+
+async function recordWordRevision(wordId, color){
+  if(!requireAuth()) return;
+  if(!REVISION_COLORS.some(option => option.value === color)) return;
+  const word = data.words.find(item => item.id === wordId);
+  if(!word || savingRevisionWordId === wordId) return;
+
+  const revision = { id: createId('r'), timestamp: Date.now(), color };
+  savingRevisionWordId = wordId;
+  renderWords();
+  try{
+    if(currentUser){
+      await addWordRevision(currentUser.uid, wordId, revision);
+    }
+    const latestWord = data.words.find(item => item.id === wordId);
+    if(latestWord && !(latestWord.revisionHistory || []).some(item => item.id === revision.id)){
+      latestWord.revisionHistory = [...(latestWord.revisionHistory || []), revision]
+        .sort((a, b) => a.timestamp - b.timestamp);
+    }
+    activeRevisionPaletteWordId = null;
+    saveData();
+    showToast('Revision saved');
+  }catch(error){
+    console.error('Could not save word revision.', error);
+    showToast('Revision save failed');
+  }finally{
+    savingRevisionWordId = null;
+    renderWords();
+  }
+}
+
+document.getElementById('closeRevisionDetailsIcon').addEventListener('click', closeRevisionDetails);
+document.getElementById('closeRevisionDetailsBtn').addEventListener('click', closeRevisionDetails);
+document.getElementById('resetRevisionHistoryBtn').addEventListener('click', openRevisionResetConfirmation);
+document.getElementById('cancelRevisionResetBtn').addEventListener('click', () => closeRevisionResetConfirmation());
+document.getElementById('confirmRevisionResetBtn').addEventListener('click', confirmRevisionReset);
+document.getElementById('revisionDetailsBackdrop').addEventListener('click', event => {
+  if(event.target.id === 'revisionDetailsBackdrop') closeRevisionDetails();
+});
+document.getElementById('revisionResetBackdrop').addEventListener('click', event => {
+  if(event.target.id === 'revisionResetBackdrop') closeRevisionResetConfirmation();
+});
+document.addEventListener('keydown', event => {
+  if(event.key === 'Escape'){
+    if(document.getElementById('revisionResetBackdrop').classList.contains('show')){
+      closeRevisionResetConfirmation();
+    }else if(document.getElementById('revisionDetailsBackdrop').classList.contains('show')){
+      closeRevisionDetails();
+    }
+  }
+});
 
 function highlightWordInExample(example, word){
   const escaped = escapeHtml(example);
@@ -1468,12 +1774,14 @@ document.getElementById('confirmMarkAllBtn').onclick = () => {
   const want = (choice === 'read');
   if(currentUser){
     data.words.filter(w => w.groupId === data.activeGroup).forEach(w => {
-      updateWord(currentUser.uid, w.id, { read: want }).catch(err => console.error(err));
+      updateWord(currentUser.uid, w.id, getReadChanges(w, want)).catch(err => console.error(err));
     });
     document.getElementById('markAllBackdrop').classList.remove('show');
     showToast(want ? 'All marked as read' : 'All marked as unread');
   } else {
-    data.words.filter(w => w.groupId === data.activeGroup).forEach(w => w.read = want);
+    data.words.filter(w => w.groupId === data.activeGroup).forEach(w => {
+      Object.assign(w, getReadChanges(w, want));
+    });
     document.getElementById('markAllBackdrop').classList.remove('show');
     render();
     showToast(want ? 'All marked as read' : 'All marked as unread');

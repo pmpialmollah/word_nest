@@ -220,6 +220,29 @@
   </div>
 </div>
 
+<div class="modal-backdrop" id="revisionDetailsBackdrop" aria-hidden="true">
+  <section class="modal revision-details-modal" role="dialog" aria-modal="true" aria-labelledby="revisionDetailsTitle">
+    <button class="revision-details-close" id="closeRevisionDetailsIcon" type="button" aria-label="Close revision details">&times;</button>
+    <h3 id="revisionDetailsTitle">Word details</h3>
+    <div id="revisionDetailsContent"></div>
+    <div class="modal-actions revision-details-actions">
+      <button id="resetRevisionHistoryBtn" type="button" hidden>reset revisions</button>
+      <button id="closeRevisionDetailsBtn" type="button">close</button>
+    </div>
+  </section>
+</div>
+
+<div class="modal-backdrop revision-reset-backdrop" id="revisionResetBackdrop" aria-hidden="true">
+  <section class="modal revision-reset-modal" role="dialog" aria-modal="true" aria-labelledby="revisionResetTitle" aria-describedby="revisionResetMessage">
+    <h3 id="revisionResetTitle">Reset revision history?</h3>
+    <p id="revisionResetMessage">This will remove all revision timestamps, the revision count, and this word's revision background color. Added and First read timestamps will stay unchanged.</p>
+    <div class="modal-actions">
+      <button id="cancelRevisionResetBtn" type="button">cancel</button>
+      <button class="primary" id="confirmRevisionResetBtn" type="button">reset revisions</button>
+    </div>
+  </section>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script type="module" src="/src/main.js"></script>
