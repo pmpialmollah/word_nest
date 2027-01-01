@@ -74,6 +74,9 @@
   </main>
 
   <button class="add-note-fab" id="openAddNoteBtn" type="button" title="Add note" aria-label="Add note"><span aria-hidden="true">+</span></button>
+  <button class="scroll-to-top" id="scrollToTopBtn" type="button" title="Scroll to top" aria-label="Scroll to top" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"></path></svg>
+  </button>
 
   <div class="modal-backdrop" id="addNoteBackdrop" aria-hidden="true">
     <section class="modal note-modal note-create-modal" role="dialog" aria-modal="true" aria-labelledby="addNoteTitle">
@@ -160,6 +163,27 @@
         <button class="primary danger-primary" id="confirmDeleteNoteBtn">delete</button>
       </div>
     </div>
+  </div>
+  <div class="modal-backdrop" id="noteRevisionDetailsBackdrop" aria-hidden="true">
+    <section class="modal revision-details-modal" role="dialog" aria-modal="true" aria-labelledby="noteRevisionDetailsTitle">
+      <button class="revision-details-close" id="closeNoteRevisionDetailsIcon" type="button" aria-label="Close note revision details">&times;</button>
+      <h3 id="noteRevisionDetailsTitle">Note details</h3>
+      <div id="noteRevisionDetailsContent"></div>
+      <div class="modal-actions revision-details-actions">
+        <button id="resetNoteRevisionHistoryBtn" type="button" hidden>reset revisions</button>
+        <button id="closeNoteRevisionDetailsBtn" type="button">close</button>
+      </div>
+    </section>
+  </div>
+  <div class="modal-backdrop revision-reset-backdrop" id="noteRevisionResetBackdrop" aria-hidden="true">
+    <section class="modal revision-reset-modal" role="dialog" aria-modal="true" aria-labelledby="noteRevisionResetTitle" aria-describedby="noteRevisionResetMessage">
+      <h3 id="noteRevisionResetTitle">Reset revision history?</h3>
+      <p id="noteRevisionResetMessage">This will remove all revision timestamps, the revision count, and this note's revision background color. Added and First read timestamps will stay unchanged.</p>
+      <div class="modal-actions">
+        <button id="cancelNoteRevisionResetBtn" type="button">cancel</button>
+        <button class="primary" id="confirmNoteRevisionResetBtn" type="button">reset revisions</button>
+      </div>
+    </section>
   </div>
   <div class="modal-backdrop" id="confirmActionBackdrop">
     <div class="modal">

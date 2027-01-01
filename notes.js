@@ -1,9 +1,11 @@
 import {
   subscribeToNotes,
   addNote as addNoteToRepository,
+  addNoteRevision,
   getAccountData,
   importNotes,
   reorderNotes,
+  resetNoteRevisions,
   updateNote,
   deleteNote as deleteNoteFromRepository,
   addNoteGroup,
@@ -19,12 +21,14 @@ import { initFirebase } from './src/firebase/config.js';
 import { onAuthStateChanged, signUpWithEmail, signInWithEmail, signOutUser } from './src/firebase/auth.js';
 import { finishDataLoading, showAuthenticatedShell, showUnauthorized } from './src/app/app.js';
 import { createNoteImportPlan } from './src/features/notes/mergePlan.js';
-import { createId, sortByPosition } from './src/features/vocabulary/model.js';
+import { createId, REVISION_COLORS, sortByPosition } from './src/features/vocabulary/model.js';
+import { initScrollToTopButton } from './src/app/scrollToTop.js';
 
 const STORAGE_KEY = 'wordnest_data_v1';
 const NOTE_COLORS = ['yellow', 'pink', 'blue', 'green'];
 const DEFAULT_NOTE_GROUP = {id:'notes_default', name:'General'};
 const noteAddedAtFormatter = new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'});
+const revisionColorsByValue = new Map(REVISION_COLORS.map(color => [color.value.toLowerCase(), color.value]));
 const noteTilts = new Map();
 let currentUser = null;
 let currentListenerUid = null;
@@ -45,9 +49,15 @@ let savedEditor = null;
 let savedEditorRange = null;
 let pendingConfirmation = null;
 let pendingNoteImport = null;
+let activeRevisionPaletteNoteId = null;
+let savingRevisionNoteId = null;
+let activeRevisionDetailsNoteId = null;
+let pendingRevisionResetNoteId = null;
+let revisionDetailsReturnFocus = null;
 let data = loadData();
 
 initFirebase();
+initScrollToTopButton(document.getElementById('scrollToTopBtn'));
 
 function loadData(){
   return { groups:[{id:'default', name:'general'}], activeGroup:'default', words:[], notes:[], noteGroups:[{...DEFAULT_NOTE_GROUP}] };
@@ -102,10 +112,31 @@ function normalizeNotes(snapshot){
   const notes = [];
   const cloudNotes = snapshot && snapshot.notes ? snapshot.notes : {};
   Object.keys(cloudNotes).forEach(key => {
-    if(cloudNotes[key]) notes.push(Object.assign({}, cloudNotes[key], {
-      id:cloudNotes[key].id || key,
-      groupId:cloudNotes[key].groupId || DEFAULT_NOTE_GROUP.id
-    }));
+    if(!cloudNotes[key]) return;
+    const note = cloudNotes[key];
+    const storedRevisions = note.revisionHistory;
+    const revisionEntries = Array.isArray(storedRevisions)
+      ? storedRevisions.map((revision, index) => [revision?.id || String(index), revision])
+      : Object.entries(storedRevisions || {});
+    notes.push({
+      ...note,
+      id:note.id || key,
+      groupId:note.groupId || DEFAULT_NOTE_GROUP.id,
+      firstReadAt:Number.isFinite(note.firstReadAt) && Number.isFinite(new Date(note.firstReadAt).getTime())
+        ? note.firstReadAt
+        : null,
+      revisionHistory:revisionEntries
+        .filter(([, revision]) => revision &&
+          Number.isFinite(revision.timestamp) &&
+          Number.isFinite(new Date(revision.timestamp).getTime()))
+        .map(([revisionId, revision]) => ({
+          id:revision.id || revisionId,
+          timestamp:revision.timestamp,
+          color:revisionColorsByValue.get(typeof revision.color === 'string' ? revision.color.toLowerCase() : '')
+        }))
+        .filter(revision => revision.color)
+        .sort((a, b) => a.timestamp - b.timestamp)
+    });
   });
   return notes;
 }
@@ -298,6 +329,11 @@ function renderNotes(){
     const card = document.createElement('article');
     card.className = 'sticky-note ' + (NOTE_COLORS.includes(note.color) ? note.color : 'yellow') + (note.read ? ' read' : '');
     card.dataset.noteId = note.id;
+    const revisionHistory = Array.isArray(note.revisionHistory) ? note.revisionHistory : [];
+    const latestRevision = revisionHistory[revisionHistory.length - 1];
+    if(latestRevision && latestRevision.color !== 'transparent'){
+      card.style.backgroundColor = latestRevision.color;
+    }
     card.draggable = rearrangeNotes && activeFilter === 'all' && !noteSearchQuery;
     card.title = card.draggable ? 'Drag to rearrange' : '';
     card.style.setProperty('--note-tilt', noteTilt(note));
@@ -317,7 +353,68 @@ function renderNotes(){
       date.textContent = 'Added date unavailable';
     }
     date.className = 'note-created';
-    card.append(actions, title, text, date);
+    const timestamps = document.createElement('div');
+    timestamps.className = 'note-timestamps';
+    timestamps.appendChild(date);
+    if(Number.isFinite(note.firstReadAt)){
+      const firstReadAt = document.createElement('time');
+      firstReadAt.className = 'note-read-at';
+      firstReadAt.dateTime = new Date(note.firstReadAt).toISOString();
+      firstReadAt.textContent = 'First read ' + noteAddedAtFormatter.format(note.firstReadAt);
+      timestamps.appendChild(firstReadAt);
+    }
+
+    const revisionActions = document.createElement('div');
+    revisionActions.className = 'word-revision-actions note-revision-actions';
+    const reviseButton = document.createElement('button');
+    reviseButton.className = 'word-revise-btn';
+    reviseButton.type = 'button';
+    reviseButton.textContent = revisionHistory.length ? `Revise · ${revisionHistory.length}` : 'Revise';
+    reviseButton.setAttribute('aria-label', `Record a revision for ${note.title || 'this note'}`);
+    reviseButton.setAttribute('aria-expanded', String(activeRevisionPaletteNoteId === note.id));
+    reviseButton.onclick = event => {
+      event.stopPropagation();
+      if(!requireAuth()) return;
+      activeRevisionPaletteNoteId = activeRevisionPaletteNoteId === note.id ? null : note.id;
+      renderNotes();
+    };
+    const moreButton = document.createElement('button');
+    moreButton.className = 'word-more-btn';
+    moreButton.type = 'button';
+    moreButton.textContent = 'More';
+    moreButton.setAttribute('aria-label', `Show details and revision history for ${note.title || 'this note'}`);
+    moreButton.onclick = event => {
+      event.stopPropagation();
+      openNoteRevisionDetails(note.id);
+    };
+    revisionActions.append(reviseButton, moreButton);
+
+    card.append(actions, title, text, timestamps, revisionActions);
+    if(activeRevisionPaletteNoteId === note.id){
+      const palette = document.createElement('div');
+      palette.className = 'revision-palette';
+      palette.setAttribute('role', 'group');
+      palette.setAttribute('aria-label', `Choose a background color for ${note.title || 'this note'}`);
+      const paletteLabel = document.createElement('span');
+      paletteLabel.className = 'revision-palette-label';
+      paletteLabel.textContent = 'Choose color';
+      palette.appendChild(paletteLabel);
+      REVISION_COLORS.forEach(color => {
+        const colorButton = document.createElement('button');
+        colorButton.className = 'revision-color-swatch' + (color.value === 'transparent' ? ' transparent' : '');
+        colorButton.type = 'button';
+        colorButton.style.backgroundColor = color.value;
+        colorButton.title = color.name;
+        colorButton.setAttribute('aria-label', `${color.name} revision background`);
+        colorButton.disabled = savingRevisionNoteId === note.id;
+        colorButton.onclick = event => {
+          event.stopPropagation();
+          recordNoteRevision(note.id, color.value);
+        };
+        palette.appendChild(colorButton);
+      });
+      card.appendChild(palette);
+    }
     grid.appendChild(card);
   });
 }
@@ -348,7 +445,7 @@ function addNote(){
   const editor = document.getElementById('noteTextInput');
   const text = editorText(editor);
   if(!text){ document.getElementById('noteTextInput').focus(); return; }
-  const note = {id:noteId(), title, text, richText:editorHtml(editor), color:selectedColor, read:false, groupId:activeNoteGroupId, createdAt:Date.now(), updatedAt:Date.now()};
+  const note = {id:noteId(), title, text, richText:editorHtml(editor), color:selectedColor, read:false, firstReadAt:null, revisionHistory:[], groupId:activeNoteGroupId, createdAt:Date.now(), updatedAt:Date.now()};
   const notes = visibleNotes();
   if(notes.length && notes.every(item => Number.isFinite(item.position))){
     note.position = Math.min(...notes.map(item => item.position)) - 1;
@@ -505,9 +602,188 @@ async function deleteNoteGroup(){
 }
 function toggleRead(note){
   if(!requireAuth()) return;
-  const update = {read:!note.read, updatedAt:Date.now()};
+  const read = !note.read;
+  const update = {read, updatedAt:Date.now()};
+  if(read && !Number.isFinite(note.firstReadAt)) update.firstReadAt = update.updatedAt;
   if(currentUser) updateNote(currentUser.uid, note.id, update).catch(error => {console.error(error); showToast('Update failed');});
   else { Object.assign(note, update); persistLocal(); }
+}
+
+function formatNoteTimestamp(timestamp){
+  if(!Number.isFinite(timestamp) || !Number.isFinite(new Date(timestamp).getTime())){
+    return 'Date unavailable';
+  }
+  return noteAddedAtFormatter.format(timestamp);
+}
+
+function appendNoteRevisionDetailRow(container, label, value){
+  const row = document.createElement('div');
+  row.className = 'revision-detail-row';
+  const term = document.createElement('dt');
+  term.textContent = label;
+  const description = document.createElement('dd');
+  description.textContent = value;
+  row.append(term, description);
+  container.appendChild(row);
+}
+
+function openNoteRevisionDetails(noteId){
+  if(!requireAuth()) return;
+  const note = data.notes.find(item => item.id === noteId);
+  if(!note) return;
+  const backdrop = document.getElementById('noteRevisionDetailsBackdrop');
+  if(!backdrop.classList.contains('show')) revisionDetailsReturnFocus = document.activeElement;
+  activeRevisionDetailsNoteId = noteId;
+  renderNoteRevisionDetails(note);
+  backdrop.classList.add('show');
+  backdrop.setAttribute('aria-hidden', 'false');
+  document.getElementById('closeNoteRevisionDetailsIcon').focus();
+}
+
+function renderNoteRevisionDetails(note){
+  const revisions = Array.isArray(note.revisionHistory) ? note.revisionHistory : [];
+  document.getElementById('resetNoteRevisionHistoryBtn').hidden = !revisions.length;
+  const content = document.getElementById('noteRevisionDetailsContent');
+  content.replaceChildren();
+
+  const summary = document.createElement('div');
+  summary.className = 'revision-note-summary';
+  const title = document.createElement('p');
+  title.className = 'revision-note-title';
+  title.textContent = note.title || 'Untitled note';
+  const body = document.createElement('div');
+  body.className = 'revision-note-content';
+  body.innerHTML = noteMarkup(note);
+  summary.append(title, body);
+  content.appendChild(summary);
+
+  const metadata = document.createElement('dl');
+  metadata.className = 'revision-details-meta';
+  const createdAt = Number.isFinite(note.createdAt) ? note.createdAt : note.updatedAt;
+  appendNoteRevisionDetailRow(metadata, 'Added', formatNoteTimestamp(createdAt));
+  appendNoteRevisionDetailRow(
+    metadata,
+    'First marked read',
+    Number.isFinite(note.firstReadAt) ? formatNoteTimestamp(note.firstReadAt) : 'Not marked read yet'
+  );
+  appendNoteRevisionDetailRow(metadata, 'Total revisions', String(revisions.length));
+  content.appendChild(metadata);
+
+  const historyTitle = document.createElement('h4');
+  historyTitle.className = 'revision-history-title';
+  historyTitle.textContent = `Revision history (${revisions.length})`;
+  content.appendChild(historyTitle);
+  if(!revisions.length){
+    const empty = document.createElement('p');
+    empty.className = 'revision-history-empty';
+    empty.textContent = 'No revisions recorded yet.';
+    content.appendChild(empty);
+  }else{
+    const historyList = document.createElement('ol');
+    historyList.className = 'revision-history-list';
+    revisions.forEach((revision, index) => {
+      const item = document.createElement('li');
+      const swatch = document.createElement('span');
+      swatch.className = 'revision-history-swatch' + (revision.color === 'transparent' ? ' transparent' : '');
+      swatch.style.backgroundColor = revision.color;
+      swatch.setAttribute('aria-label', revision.color === 'transparent' ? 'No color change' : `Color ${revision.color}`);
+      const eventLabel = document.createElement('span');
+      eventLabel.className = 'revision-history-number';
+      eventLabel.textContent = `Revision ${index + 1}`;
+      const timestamp = document.createElement('time');
+      timestamp.textContent = formatNoteTimestamp(revision.timestamp);
+      if(Number.isFinite(revision.timestamp) && Number.isFinite(new Date(revision.timestamp).getTime())){
+        timestamp.dateTime = new Date(revision.timestamp).toISOString();
+      }
+      item.append(swatch, eventLabel, timestamp);
+      historyList.appendChild(item);
+    });
+    content.appendChild(historyList);
+  }
+}
+
+function closeNoteRevisionDetails(){
+  const backdrop = document.getElementById('noteRevisionDetailsBackdrop');
+  backdrop.classList.remove('show');
+  backdrop.setAttribute('aria-hidden', 'true');
+  if(revisionDetailsReturnFocus && typeof revisionDetailsReturnFocus.focus === 'function'){
+    revisionDetailsReturnFocus.focus();
+  }
+  revisionDetailsReturnFocus = null;
+  activeRevisionDetailsNoteId = null;
+}
+
+function openNoteRevisionResetConfirmation(){
+  if(!requireAuth()) return;
+  const note = data.notes.find(item => item.id === activeRevisionDetailsNoteId);
+  if(!note || !note.revisionHistory?.length) return;
+  pendingRevisionResetNoteId = note.id;
+  const backdrop = document.getElementById('noteRevisionResetBackdrop');
+  backdrop.classList.add('show');
+  backdrop.setAttribute('aria-hidden', 'false');
+  document.getElementById('cancelNoteRevisionResetBtn').focus();
+}
+
+function closeNoteRevisionResetConfirmation(restoreFocus = true){
+  const backdrop = document.getElementById('noteRevisionResetBackdrop');
+  backdrop.classList.remove('show');
+  backdrop.setAttribute('aria-hidden', 'true');
+  pendingRevisionResetNoteId = null;
+  if(restoreFocus){
+    const resetButton = document.getElementById('resetNoteRevisionHistoryBtn');
+    (resetButton.hidden ? document.getElementById('closeNoteRevisionDetailsIcon') : resetButton).focus();
+  }
+}
+
+async function confirmNoteRevisionReset(){
+  if(!requireAuth() || !pendingRevisionResetNoteId) return;
+  const noteId = pendingRevisionResetNoteId;
+  const confirmButton = document.getElementById('confirmNoteRevisionResetBtn');
+  confirmButton.disabled = true;
+  try{
+    if(currentUser) await resetNoteRevisions(currentUser.uid, noteId);
+    const note = data.notes.find(item => item.id === noteId);
+    if(!note) throw new Error('Note no longer exists.');
+    note.revisionHistory = [];
+    if(activeRevisionPaletteNoteId === noteId) activeRevisionPaletteNoteId = null;
+    renderNotes();
+    closeNoteRevisionResetConfirmation(false);
+    renderNoteRevisionDetails(note);
+    document.getElementById('closeNoteRevisionDetailsIcon').focus();
+    showToast('Revision history reset');
+  }catch(error){
+    console.error('Could not reset note revisions.', error);
+    showToast('Revision reset failed');
+  }finally{
+    confirmButton.disabled = false;
+  }
+}
+
+async function recordNoteRevision(noteId, color){
+  if(!requireAuth()) return;
+  if(!REVISION_COLORS.some(option => option.value === color)) return;
+  const note = data.notes.find(item => item.id === noteId);
+  if(!note || savingRevisionNoteId === noteId) return;
+
+  const revision = {id:createId('r'), timestamp:Date.now(), color};
+  savingRevisionNoteId = noteId;
+  renderNotes();
+  try{
+    if(currentUser) await addNoteRevision(currentUser.uid, noteId, revision);
+    const latestNote = data.notes.find(item => item.id === noteId);
+    if(latestNote && !(latestNote.revisionHistory || []).some(item => item.id === revision.id)){
+      latestNote.revisionHistory = [...(latestNote.revisionHistory || []), revision]
+        .sort((a, b) => a.timestamp - b.timestamp);
+    }
+    activeRevisionPaletteNoteId = null;
+    showToast('Revision saved');
+  }catch(error){
+    console.error('Could not save note revision.', error);
+    showToast('Revision save failed');
+  }finally{
+    savingRevisionNoteId = null;
+    renderNotes();
+  }
 }
 function openEditNote(note){
   if(!requireAuth()) return;
@@ -549,7 +825,12 @@ document.getElementById('closeAddNoteBtn').addEventListener('click', event => {
   closeAddNoteDialog();
 }, true);
 document.addEventListener('keydown', event => {
-  if(event.key === 'Escape' && document.getElementById('addNoteBackdrop').classList.contains('show')){
+  if(event.key !== 'Escape') return;
+  if(document.getElementById('noteRevisionResetBackdrop').classList.contains('show')){
+    closeNoteRevisionResetConfirmation();
+  }else if(document.getElementById('noteRevisionDetailsBackdrop').classList.contains('show')){
+    closeNoteRevisionDetails();
+  }else if(document.getElementById('addNoteBackdrop').classList.contains('show')){
     closeAddNoteDialog();
   }
 });
@@ -714,8 +995,16 @@ document.getElementById('markAllNotesBtn').addEventListener('click', () => {
   openConfirmation(wantRead ? 'Mark all notes as read?' : 'Mark all notes as unread?', async () => {
     try{
       const updatedAt = Date.now();
-      if(currentUser) await Promise.all(notes.map(note => updateNote(currentUser.uid, note.id, {read:wantRead, updatedAt})));
-      notes.forEach(note => { note.read = wantRead; note.updatedAt = updatedAt; });
+      const updates = notes.map(note => ({
+        note,
+        changes:{
+          read:wantRead,
+          updatedAt,
+          ...(wantRead && !note.read && !Number.isFinite(note.firstReadAt) ? {firstReadAt:updatedAt} : {})
+        }
+      }));
+      if(currentUser) await Promise.all(updates.map(({note, changes}) => updateNote(currentUser.uid, note.id, changes)));
+      updates.forEach(({note, changes}) => Object.assign(note, changes));
       renderNotes();
       showToast(wantRead ? 'All notes marked as read' : 'All notes marked as unread');
     }catch(error){
@@ -744,6 +1033,17 @@ document.getElementById('deleteNoteGroupBackdrop').addEventListener('click', eve
 });
 document.getElementById('cancelDeleteNoteBtn').onclick = closeDeleteNote;
 document.getElementById('confirmDeleteNoteBtn').onclick = deleteNote;
+document.getElementById('closeNoteRevisionDetailsIcon').onclick = closeNoteRevisionDetails;
+document.getElementById('closeNoteRevisionDetailsBtn').onclick = closeNoteRevisionDetails;
+document.getElementById('resetNoteRevisionHistoryBtn').onclick = openNoteRevisionResetConfirmation;
+document.getElementById('cancelNoteRevisionResetBtn').onclick = () => closeNoteRevisionResetConfirmation();
+document.getElementById('confirmNoteRevisionResetBtn').onclick = confirmNoteRevisionReset;
+document.getElementById('noteRevisionDetailsBackdrop').addEventListener('click', event => {
+  if(event.target.id === 'noteRevisionDetailsBackdrop') closeNoteRevisionDetails();
+});
+document.getElementById('noteRevisionResetBackdrop').addEventListener('click', event => {
+  if(event.target.id === 'noteRevisionResetBackdrop') closeNoteRevisionResetConfirmation();
+});
 document.getElementById('cancelConfirmActionBtn').onclick = closeConfirmation;
 document.getElementById('confirmActionBtn').onclick = () => { const action = pendingConfirmation; closeConfirmation(); if(action) action(); };
 document.getElementById('editNoteBackdrop').onclick = event => { if(event.target.id === 'editNoteBackdrop') closeEditNote(); };

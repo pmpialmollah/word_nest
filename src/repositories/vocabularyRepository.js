@@ -93,6 +93,17 @@ export function updateNote(uid, noteId, changes) {
   return updateUserChild(uid, `notes/${noteId}`, changes);
 }
 
+export function addNoteRevision(uid, noteId, revision) {
+  return setUserChild(uid, `notes/${noteId}/revisionHistory/${revision.id}`, {
+    timestamp: revision.timestamp,
+    color: revision.color
+  });
+}
+
+export function resetNoteRevisions(uid, noteId) {
+  return removeUserChild(uid, `notes/${noteId}/revisionHistory`);
+}
+
 export function reorderNotes(uid, noteIds) {
   const changes = {};
   noteIds.forEach((noteId, position) => {

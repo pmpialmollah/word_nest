@@ -22,6 +22,7 @@ import { onAuthStateChanged, signUpWithEmail, signInWithEmail, signOutUser } fro
 import { finishDataLoading, showAuthenticatedShell, showUnauthorized } from './src/app/app.js';
 import { setAppState } from './src/app/state.js';
 import { createEmptyModel, createId, escapeHtml, isGeneralGroup, REVISION_COLORS, sortByPosition } from './src/features/vocabulary/model.js';
+import { initScrollToTopButton, scrollToTop } from './src/app/scrollToTop.js';
 import { createImportPlan } from './src/features/import-export/mergePlan.js';
 import { readPronunciationPreferences } from './src/features/pronunciation/preferences.js';
 
@@ -54,6 +55,7 @@ function saveLocalRevealState(kind){
 
 // Firebase runtime state
 initFirebase();
+initScrollToTopButton(document.getElementById('scrollToTopBtn'));
 let currentUser = null;
 let currentListenerUid = null;
 let stopVocabularySubscription = null;
@@ -563,7 +565,9 @@ function renderWords(){
     card.dataset.wordId = w.id;
     const revisionHistory = Array.isArray(w.revisionHistory) ? w.revisionHistory : [];
     const latestRevision = revisionHistory[revisionHistory.length - 1];
-    if(latestRevision) card.style.backgroundColor = latestRevision.color;
+    if(latestRevision && latestRevision.color !== 'transparent'){
+      card.style.backgroundColor = latestRevision.color;
+    }
     card.draggable = rearrangeWords && !searchQuery && activeWordFilter === 'all';
     if(card.draggable) card.title = 'Drag to rearrange';
 
@@ -778,7 +782,7 @@ function renderWords(){
       palette.appendChild(paletteLabel);
       REVISION_COLORS.forEach(color => {
         const colorButton = document.createElement('button');
-        colorButton.className = 'revision-color-swatch';
+        colorButton.className = 'revision-color-swatch' + (color.value === 'transparent' ? ' transparent' : '');
         colorButton.type = 'button';
         colorButton.style.backgroundColor = color.value;
         colorButton.title = color.name;
@@ -895,9 +899,9 @@ function renderRevisionDetails(word){
     revisions.forEach((revision, index) => {
       const item = document.createElement('li');
       const swatch = document.createElement('span');
-      swatch.className = 'revision-history-swatch';
+      swatch.className = 'revision-history-swatch' + (revision.color === 'transparent' ? ' transparent' : '');
       swatch.style.backgroundColor = revision.color;
-      swatch.setAttribute('aria-label', `Color ${revision.color}`);
+      swatch.setAttribute('aria-label', revision.color === 'transparent' ? 'No color change' : `Color ${revision.color}`);
       const eventLabel = document.createElement('span');
       eventLabel.className = 'revision-history-number';
       eventLabel.textContent = `Revision ${index + 1}`;
@@ -1037,7 +1041,7 @@ function closeAddWordModal(){
 }
 
 function scrollToPageTop(){
-  window.scrollTo({ top:0, behavior:'smooth' });
+  scrollToTop();
 }
 
 document.getElementById('openAddWordBtn').addEventListener('click', () => {

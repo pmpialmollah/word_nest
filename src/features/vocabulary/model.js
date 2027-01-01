@@ -2,7 +2,8 @@ export const REVISION_COLORS = [
   { name: 'Yellow', value: '#FFF4D6' },
   { name: 'Pink', value: '#FCE9E8' },
   { name: 'Blue', value: '#E8F3F9' },
-  { name: 'Green', value: '#EAF3E7' }
+  { name: 'Green', value: '#EAF3E7' },
+  { name: 'Transparent', value: 'transparent' }
 ];
 
 const revisionColorsByValue = new Map(
