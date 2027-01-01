@@ -1,6 +1,7 @@
 import {
   addGroup,
   addWord,
+  createGroup,
   deleteGroup,
   deleteWord,
   importVocabulary,
@@ -10,11 +11,15 @@ import {
   subscribeToVocabulary,
   updateWord,
 } from './src/repositories/vocabularyRepository.js';
+import checkIcon from './images/icons/check.png';
+import circleIcon from './images/icons/circle.png';
+import deleteIcon from './images/icons/delete.png';
+import editIcon from './images/icons/edit.png';
 import { initFirebase } from './src/firebase/config.js';
 import { onAuthStateChanged, signUpWithEmail, signInWithEmail, signOutUser } from './src/firebase/auth.js';
 import { finishDataLoading, showAuthenticatedShell, showUnauthorized } from './src/app/app.js';
 import { setAppState } from './src/app/state.js';
-import { createEmptyModel, createId, escapeHtml, sortByPosition } from './src/features/vocabulary/model.js';
+import { createEmptyModel, createId, escapeHtml, isGeneralGroup, sortByPosition } from './src/features/vocabulary/model.js';
 import { createImportPlan } from './src/features/import-export/mergePlan.js';
 import { readPronunciationPreferences } from './src/features/pronunciation/preferences.js';
 
@@ -63,11 +68,27 @@ async function startUserSync(uid){
   hasVocabularyCache = false;
   vocabularyLoadFailed = false;
   loadLocalRevealState(uid);
+  let defaultGroupSelectionApplied = false;
 
   // start realtime listener
   stopVocabularySubscription = subscribeToVocabulary(uid, (normalized, metadata) => {
     if(metadata?.source === 'cache' || metadata?.source === 'offline-cache'){
       hasVocabularyCache = true;
+    }
+    if(!defaultGroupSelectionApplied){
+      const generalGroup = normalized.groups.find(isGeneralGroup);
+      if(generalGroup){
+        const storedActiveGroup = normalized.activeGroup;
+        normalized.activeGroup = generalGroup.id;
+        if(metadata?.source === 'remote' || metadata?.source === 'offline-cache'){
+          defaultGroupSelectionApplied = true;
+          if(storedActiveGroup !== generalGroup.id){
+            setActiveGroup(uid, generalGroup.id).catch(error => {
+              console.error('Could not select the General group by default.', error);
+            });
+          }
+        }
+      }
     }
     const previous = data;
     replaceData(normalized);
@@ -422,12 +443,13 @@ function renderGroups(){
 
     const chip = document.createElement('button');
     chip.className = 'group-chip' + (g.id === data.activeGroup ? ' active' : '');
+    const canManageGroup = !isGeneralGroup(g);
     chip.innerHTML = g.name + ' <span class="count">' + count + '</span>' +
-      (data.groups.length > 1 ? ' <span class="group-menu-btn" data-menu="' + g.id + '">&#8942;</span>' : '');
+      (data.groups.length > 1 && canManageGroup ? ' <span class="group-menu-btn" data-menu="' + g.id + '"><span class="group-menu-icon" aria-hidden="true"></span></span>' : '');
     chip.addEventListener('click', (e) => {
       e.stopPropagation();
       if(!requireAuth()) return;
-      if(e.target.dataset.menu){
+      if(e.target.closest('[data-menu]')){
         openMenuGroupId = (openMenuGroupId === g.id) ? null : g.id;
         renderGroups();
         return;
@@ -439,7 +461,7 @@ function renderGroups(){
     });
     wrap.appendChild(chip);
 
-    if(openMenuGroupId === g.id){
+    if(openMenuGroupId === g.id && canManageGroup){
       const menu = document.createElement('div');
       menu.className = 'group-menu show';
       const renameBtn = document.createElement('button');
@@ -533,7 +555,7 @@ function renderWords(){
     const markBtn = document.createElement('button');
     markBtn.className = 'icon-btn mark-btn';
     markBtn.title = w.read ? 'Mark as unread' : 'Mark as read';
-    markBtn.textContent = w.read ? '✓' : '○';
+    markBtn.innerHTML = `<img src="${w.read ? checkIcon : circleIcon}" alt="" aria-hidden="true">`;
     markBtn.onclick = (e) => {
       e.stopPropagation();
       if(!requireAuth()) return;
@@ -550,13 +572,13 @@ function renderWords(){
 
     const editBtn = document.createElement('button');
     editBtn.className = 'icon-btn';
-    editBtn.innerHTML = '&#9998;';
+    editBtn.innerHTML = `<img src="${editIcon}" alt="" aria-hidden="true">`;
     editBtn.title = 'Edit';
     editBtn.onclick = () => openEditModal(w.id);
 
     const delBtn = document.createElement('button');
     delBtn.className = 'icon-btn del-btn';
-    delBtn.innerHTML = '&times;';
+    delBtn.innerHTML = `<img src="${deleteIcon}" alt="" aria-hidden="true">`;
     delBtn.title = 'Delete';
     delBtn.onclick = () => openDeleteWordModal(w.id);
 
@@ -957,6 +979,10 @@ wordGrid.addEventListener('dragend', () => {
 /* ---- Group create/rename modal ---- */
 function openGroupModal(mode, groupId){
   if(!requireAuth()) return;
+  if(mode === 'rename' && isGeneralGroup(data.groups.find(group => group.id === groupId) || { id: groupId })){
+    showToast('The General group cannot be renamed');
+    return;
+  }
   groupModalMode = mode;
   const titleEl = document.getElementById('groupModalTitle');
   const saveBtn = document.getElementById('saveGroupBtn');
@@ -995,17 +1021,22 @@ document.getElementById('saveGroupBtn').onclick = () => {
   if(groupModalMode === 'rename' && input.dataset.editingId){
     const id = input.dataset.editingId;
     if(currentUser){
-      renameGroup(currentUser.uid, id, name).catch(err => { console.error(err); showToast('Update failed'); });
+      renameGroup(currentUser.uid, id, name).catch(err => {
+        console.error(err);
+        showToast(err.message || 'Update failed');
+      });
     } else {
       const g = data.groups.find(g => g.id === id);
-      if(g) g.name = name;
+      if(g && !isGeneralGroup(g)) g.name = name;
+      else showToast('The General group cannot be renamed');
     }
   } else {
     const id = createId('g');
     if(currentUser){
-      addGroup(currentUser.uid, { id, name }).then(()=>{
-        setActiveGroup(currentUser.uid, id);
-      }).catch(err => { console.error(err); showToast('Create failed'); });
+      createGroup(currentUser.uid, { id, name }).catch(err => {
+        console.error(err);
+        showToast('Create failed');
+      });
     } else {
       data.groups.push({id, name});
       data.activeGroup = id;
@@ -1059,6 +1090,10 @@ if(toggleBtn){
 /* ---- Group delete ---- */
 function openDeleteGroupModal(groupId){
   if(!requireAuth()) return;
+  if(isGeneralGroup(data.groups.find(group => group.id === groupId) || { id: groupId })){
+    showToast('The General group cannot be deleted');
+    return;
+  }
   groupPendingDelete = groupId;
   const g = data.groups.find(g => g.id === groupId);
   const count = data.words.filter(w => w.groupId === groupId).length;
@@ -1080,6 +1115,12 @@ document.getElementById('confirmDeleteGroupBtn').onclick = () => {
   if(!requireAuth()) return;
   if(!groupPendingDelete) return;
   const gid = groupPendingDelete;
+  if(isGeneralGroup(data.groups.find(group => group.id === gid) || { id: gid })){
+    document.getElementById('deleteGroupBackdrop').classList.remove('show');
+    groupPendingDelete = null;
+    showToast('The General group cannot be deleted');
+    return;
+  }
   if(currentUser){
     (async () => {
       try{

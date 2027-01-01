@@ -6,7 +6,7 @@ import {
   stopListeningToUser,
   updateUserChild
 } from '../firebase/database.js';
-import { normalizeVocabularySnapshot } from '../features/vocabulary/model.js';
+import { isGeneralGroup, normalizeVocabularySnapshot } from '../features/vocabulary/model.js';
 
 export {
   getUserOnce,
@@ -118,7 +118,26 @@ export function addGroup(uid, group) {
   return setUserChild(uid, `groups/${group.id}`, group);
 }
 
-export function renameGroup(uid, groupId, name) {
+function assertGroupIsMutable(snapshot, groupId, action) {
+  const entry = Object.entries((snapshot && snapshot.groups) || {})
+    .find(([key, group]) => group && (group.id || key) === groupId);
+  const group = entry ? { ...entry[1], id: entry[1].id || entry[0] } : null;
+  if (groupId === 'default' || isGeneralGroup(group)) {
+    throw new Error(`The General group cannot be ${action}.`);
+  }
+}
+
+export async function createGroup(uid, group) {
+  const current = await getUserOnce(uid);
+  if (!Object.keys((current && current.groups) || {}).length) {
+    await addGroup(uid, { id: 'default', name: 'general' });
+  }
+  await addGroup(uid, group);
+  await setActiveGroup(uid, group.id);
+}
+
+export async function renameGroup(uid, groupId, name) {
+  assertGroupIsMutable(await getUserOnce(uid), groupId, 'renamed');
   return updateUserChild(uid, `groups/${groupId}`, { name });
 }
 
@@ -128,6 +147,7 @@ export function setActiveGroup(uid, groupId) {
 
 export async function deleteGroup(uid, groupId) {
   const current = await getUserOnce(uid);
+  assertGroupIsMutable(current, groupId, 'deleted');
   const words = Object.values((current && current.words) || {});
   await Promise.all(words
     .filter(word => word && word.groupId === groupId)

@@ -7,6 +7,11 @@ export function createEmptyModel() {
   };
 }
 
+export function isGeneralGroup(group) {
+  return group?.id === 'default' ||
+    (typeof group?.name === 'string' && group.name.trim().toLowerCase() === 'general');
+}
+
 export function normalizeVocabularySnapshot(snapshot) {
   const base = createEmptyModel();
   if (!snapshot) return base;

@@ -11,6 +11,10 @@ import {
   removeNoteGroup,
   setActiveNoteGroup
 } from './src/repositories/vocabularyRepository.js';
+import checkIcon from './images/icons/check.png';
+import circleIcon from './images/icons/circle.png';
+import deleteIcon from './images/icons/delete.png';
+import editIcon from './images/icons/edit.png';
 import { initFirebase } from './src/firebase/config.js';
 import { onAuthStateChanged, signUpWithEmail, signInWithEmail, signOutUser } from './src/firebase/auth.js';
 import { finishDataLoading, showAuthenticatedShell, showUnauthorized } from './src/app/app.js';
@@ -192,7 +196,10 @@ function renderNoteGroups(){
       menuToggle.setAttribute('role', 'button');
       menuToggle.setAttribute('tabindex', '0');
       menuToggle.setAttribute('aria-label', `Options for ${group.name}`);
-      menuToggle.textContent = '\u22ee';
+      const menuIcon = document.createElement('span');
+      menuIcon.className = 'group-menu-icon';
+      menuIcon.setAttribute('aria-hidden', 'true');
+      menuToggle.appendChild(menuIcon);
       chip.appendChild(menuToggle);
     }
     chip.addEventListener('click', event => {
@@ -295,9 +302,9 @@ function renderNotes(){
     card.title = card.draggable ? 'Drag to rearrange' : '';
     card.style.setProperty('--note-tilt', noteTilt(note));
     const actions = document.createElement('div'); actions.className = 'card-actions note-actions';
-    const readBtn = makeAction(note.read ? 'Mark as unread' : 'Mark as read', note.read ? '✓' : '○', () => toggleRead(note), 'icon-btn mark-btn');
-    const editBtn = makeAction('Edit note', '✎', () => openEditNote(note), 'icon-btn');
-    const deleteBtn = makeAction('Delete note', '×', () => openDeleteNote(note), 'icon-btn del-btn');
+    const readBtn = makeAction(note.read ? 'Mark as unread' : 'Mark as read', note.read ? checkIcon : circleIcon, () => toggleRead(note), 'icon-btn mark-btn');
+    const editBtn = makeAction('Edit note', editIcon, () => openEditNote(note), 'icon-btn');
+    const deleteBtn = makeAction('Delete note', deleteIcon, () => openDeleteNote(note), 'icon-btn del-btn');
     actions.append(readBtn, editBtn, deleteBtn);
     const title = document.createElement('h2'); title.textContent = note.title || 'Untitled note';
     const text = document.createElement('div'); text.className = 'note-body'; text.innerHTML = noteMarkup(note);
@@ -314,13 +321,17 @@ function renderNotes(){
     grid.appendChild(card);
   });
 }
-function makeAction(label, text, handler, className){
+function makeAction(label, iconSrc, handler, className){
   const button = document.createElement('button');
   button.type = 'button';
   button.className = className;
   button.title = label;
   button.setAttribute('aria-label', label);
-  button.textContent = text;
+  const image = document.createElement('img');
+  image.src = iconSrc;
+  image.alt = '';
+  image.setAttribute('aria-hidden', 'true');
+  button.appendChild(image);
   button.onclick = event => { event.stopPropagation(); handler(); };
   return button;
 }
